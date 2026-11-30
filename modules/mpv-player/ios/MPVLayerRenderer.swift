@@ -344,6 +344,55 @@ final class MPVLayerRenderer {
             self.commandSync(expectedHandle, ["set", "sub-visibility", "yes"])
         }
     }
+
+    /// Brings the picture back after the app returns to the foreground.
+    ///
+    /// iOS stops the display layer's decoder in the background, and the layer then
+    /// drops every frame mpv enqueues until it is flushed; vo_avfoundation flushes
+    /// only on a seek. Without this the video stays black while the audio plays on.
+    /// See `DisplayLayerRecovery`. Call on the main thread.
+    func recoverDisplayLayerAfterForeground(inPictureInPicture: Bool) {
+        guard isRunning, !isStopping, let expectedHandle = mpv else { return }
+        let requiresFlush: Bool
+        let failed: Bool
+        if #available(iOS 18.0, *) {
+            requiresFlush = displayLayer.sampleBufferRenderer.requiresFlushToResumeDecoding
+            failed = displayLayer.sampleBufferRenderer.status == .failed
+        } else {
+            requiresFlush = displayLayer.requiresFlushToResumeDecoding
+            failed = displayLayer.status == .failed
+        }
+        let plan = DisplayLayerRecovery.plan(
+            requiresFlush: requiresFlush,
+            failed: failed,
+            paused: isPaused,
+            hasVideo: isReadyToSeek && !isLoadPending,
+            inPictureInPicture: inPictureInPicture
+        )
+        guard plan.flush else { return }
+        Logger.shared.log(
+            "Display layer recovery on foreground: requiresFlush=\(requiresFlush) failed=\(failed) redrawSeek=\(plan.redrawSeek)",
+            type: "Info"
+        )
+        // Keep the image on screen: the redraw or the next frame replaces it, and
+        // removing it would flash black first.
+        if #available(iOS 18.0, *) {
+            displayLayer.sampleBufferRenderer.flush(removingDisplayedImage: false, completionHandler: nil)
+        } else {
+            displayLayer.flush()
+        }
+        guard plan.redrawSeek else { return }
+        queue.async { [weak self] in
+            guard let self, self.mpv == expectedHandle, !self.isStopping else { return }
+            // mpv's own clock, not cachedPosition, which can hold an optimistic seek target.
+            var position = Double(0)
+            guard self.getProperty(
+                handle: expectedHandle, name: "time-pos", format: MPV_FORMAT_DOUBLE, value: &position) >= 0,
+                let command = DisplayLayerRecovery.redrawSeekCommand(position: position)
+            else { return }
+            self.commandSync(expectedHandle, command)
+        }
+    }
     #endif
     
     deinit {

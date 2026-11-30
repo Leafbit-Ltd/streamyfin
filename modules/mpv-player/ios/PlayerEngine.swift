@@ -98,7 +98,10 @@ final class MPVPlayerEngine: NSObject, PlayerEngine {
 
 	#if os(iOS)
 	@objc private func handleDidBecomeActive() {
-		guard !isShutDown, !isPictureInPictureActive() else { return }
+		guard !isShutDown else { return }
+		let inPictureInPicture = isPictureInPictureActive()
+		renderer?.recoverDisplayLayerAfterForeground(inPictureInPicture: inPictureInPicture)
+		guard !inPictureInPicture else { return }
 		renderer?.restoreSubtitlesAfterForeground()
 	}
 	#endif
