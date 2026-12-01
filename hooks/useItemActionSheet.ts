@@ -4,6 +4,7 @@ import type {
 } from "@jellyfin/sdk/lib/generated-client/models";
 import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
+import { Platform } from "react-native";
 import { useActionSheet } from "@/hooks/useActionSheet";
 import { useFavorite } from "@/hooks/useFavorite";
 import { useMarkAsPlayed } from "@/hooks/useMarkAsPlayed";
@@ -30,6 +31,11 @@ const ACTION_SHEET_ITEM_TYPES: ReadonlySet<BaseItemKind> = new Set([
  * Returns a function that presents the sheet and resolves once it closes, so a
  * caller that mounts it on demand knows when to unmount again. Unsupported item
  * types present nothing and resolve immediately.
+ *
+ * `anchor` is the native tag of the pressed view. iPadOS shows an action sheet
+ * as a popover, and without a view to point at it centres it on the screen,
+ * far from the poster that was pressed. The iPhone sheet always rises from the
+ * bottom, so it is only passed on iPad.
  */
 export function useItemActionSheet(item: BaseItemDto) {
   const { t } = useTranslation();
@@ -39,55 +45,60 @@ export function useItemActionSheet(item: BaseItemDto) {
   const isOffline = useOfflineMode();
   const { deleteFile } = useDownload();
 
-  return useCallback((): Promise<void> => {
-    if (!item.Type || !ACTION_SHEET_ITEM_TYPES.has(item.Type)) {
-      return Promise.resolve();
-    }
+  return useCallback(
+    (anchor?: number): Promise<void> => {
+      if (!item.Type || !ACTION_SHEET_ITEM_TYPES.has(item.Type)) {
+        return Promise.resolve();
+      }
 
-    const options: string[] = [
-      t("common.mark_as_played"),
-      t("common.mark_as_not_played"),
-      isFavorite
-        ? t("music.track_options.remove_from_favorites")
-        : t("music.track_options.add_to_favorites"),
-      ...(isOffline ? [t("home.downloads.delete_download")] : []),
-      t("common.cancel"),
-    ];
-    const cancelButtonIndex = options.length - 1;
-    const destructiveButtonIndex = isOffline
-      ? cancelButtonIndex - 1
-      : undefined;
+      const options: string[] = [
+        t("common.mark_as_played"),
+        t("common.mark_as_not_played"),
+        isFavorite
+          ? t("music.track_options.remove_from_favorites")
+          : t("music.track_options.add_to_favorites"),
+        ...(isOffline ? [t("home.downloads.delete_download")] : []),
+        t("common.cancel"),
+      ];
+      const cancelButtonIndex = options.length - 1;
+      const destructiveButtonIndex = isOffline
+        ? cancelButtonIndex - 1
+        : undefined;
 
-    return new Promise<void>((resolve) => {
-      showActionSheetWithOptions(
-        {
-          options,
-          cancelButtonIndex,
-          destructiveButtonIndex,
-        },
-        async (selectedIndex) => {
-          if (selectedIndex === 0) {
-            await markAsPlayedStatus(true);
-          } else if (selectedIndex === 1) {
-            await markAsPlayedStatus(false);
-          } else if (selectedIndex === 2) {
-            toggleFavorite();
-          } else if (isOffline && selectedIndex === 3 && item.Id) {
-            deleteFile(item.Id);
-          }
-          resolve();
-        },
-      );
-    });
-  }, [
-    showActionSheetWithOptions,
-    isFavorite,
-    markAsPlayedStatus,
-    toggleFavorite,
-    isOffline,
-    deleteFile,
-    item.Id,
-    item.Type,
-    t,
-  ]);
+      return new Promise<void>((resolve) => {
+        showActionSheetWithOptions(
+          {
+            options,
+            cancelButtonIndex,
+            destructiveButtonIndex,
+            anchor:
+              Platform.OS === "ios" && Platform.isPad ? anchor : undefined,
+          },
+          async (selectedIndex) => {
+            if (selectedIndex === 0) {
+              await markAsPlayedStatus(true);
+            } else if (selectedIndex === 1) {
+              await markAsPlayedStatus(false);
+            } else if (selectedIndex === 2) {
+              toggleFavorite();
+            } else if (isOffline && selectedIndex === 3 && item.Id) {
+              deleteFile(item.Id);
+            }
+            resolve();
+          },
+        );
+      });
+    },
+    [
+      showActionSheetWithOptions,
+      isFavorite,
+      markAsPlayedStatus,
+      toggleFavorite,
+      isOffline,
+      deleteFile,
+      item.Id,
+      item.Type,
+      t,
+    ],
+  );
 }

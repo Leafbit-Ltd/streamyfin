@@ -3,6 +3,7 @@ import type {
   BaseItemKind,
 } from "@jellyfin/sdk/lib/generated-client/models";
 import { renderHook } from "@testing-library/react-native";
+import { Platform } from "react-native";
 import { showActionSheetWithOptions } from "@/test-utils/actionSheet";
 import { useItemActionSheet } from "./useItemActionSheet";
 
@@ -92,5 +93,45 @@ describe("useItemActionSheet", () => {
     await closed;
 
     expect(mockMarkAsPlayed).toHaveBeenCalledWith(false);
+  });
+
+  // iPadOS centres an action sheet that has no view to point at, far from
+  // the poster that was pressed.
+  describe("anchor", () => {
+    const setDevice = (isPad: boolean) => {
+      jest.replaceProperty(Platform, "OS", "ios");
+      Object.defineProperty(Platform, "isPad", {
+        value: isPad,
+        configurable: true,
+      });
+    };
+    const isPadDescriptor = Object.getOwnPropertyDescriptor(Platform, "isPad");
+    afterEach(() => {
+      jest.restoreAllMocks();
+      if (isPadDescriptor) {
+        Object.defineProperty(Platform, "isPad", isPadDescriptor);
+      } else {
+        delete (Platform as { isPad?: boolean }).isPad;
+      }
+    });
+
+    const presentWithAnchor = async () => {
+      const item: BaseItemDto = { Id: "item-1", Type: "Movie" };
+      const { result } = await renderHook(() => useItemActionSheet(item));
+      result.current(42);
+      return mockShowActionSheet.mock.calls[0][0] as { anchor?: number };
+    };
+
+    test("points the sheet at the pressed view on iPad", async () => {
+      setDevice(true);
+
+      expect((await presentWithAnchor()).anchor).toBe(42);
+    });
+
+    test("leaves the iPhone sheet as it was", async () => {
+      setDevice(false);
+
+      expect((await presentWithAnchor()).anchor).toBeUndefined();
+    });
   });
 });

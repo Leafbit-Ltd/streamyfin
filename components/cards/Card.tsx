@@ -1,7 +1,11 @@
 import { LinearGradient } from "expo-linear-gradient";
 import isEqual from "lodash/isEqual";
 import { memo, useCallback } from "react";
-import { TouchableOpacity, View } from "react-native";
+import {
+  type GestureResponderEvent,
+  TouchableOpacity,
+  View,
+} from "react-native";
 import { Text } from "@/components/common/Text";
 import { Colors } from "@/constants/Colors";
 import { CardArtwork } from "./CardArtwork";
@@ -25,7 +29,8 @@ type CardProps = {
   textPlacement?: "over" | "below";
   slots?: Pick<CardSlots, "overlay" | "footer">;
   onPress: (id: string) => void;
-  onLongPress?: (id: string) => void;
+  /** `anchor` is the pressed view's native tag, for a popover to point at. */
+  onLongPress?: (id: string, anchor?: number) => void;
 };
 
 /**
@@ -52,9 +57,13 @@ const CardComponent: React.FC<CardProps> = ({
     onPress(card.id);
   }, [onPress, card.id]);
 
-  const handleLongPress = useCallback(() => {
-    onLongPress?.(card.id);
-  }, [onLongPress, card.id]);
+  const handleLongPress = useCallback(
+    // An accessibility long press can arrive without an event.
+    (event?: GestureResponderEvent) => {
+      onLongPress?.(card.id, event?.nativeEvent?.target);
+    },
+    [onLongPress, card.id],
+  );
 
   const progressBar = progress > 0 && (
     <View
