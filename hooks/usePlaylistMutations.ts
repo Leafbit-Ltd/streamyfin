@@ -6,6 +6,9 @@ import { toast } from "sonner-native";
 import { useNetworkAwareQueryClient } from "@/hooks/useNetworkAwareQueryClient";
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
 
+/** What a playlist holds: songs, or films and episodes. */
+export type PlaylistMediaType = "Audio" | "Video";
+
 /**
  * Hook to create a new playlist
  */
@@ -19,9 +22,11 @@ export const useCreatePlaylist = () => {
     mutationFn: async ({
       name,
       trackIds,
+      mediaType = "Audio",
     }: {
       name: string;
       trackIds?: string[];
+      mediaType?: PlaylistMediaType;
     }): Promise<string | undefined> => {
       if (!api || !user?.Id) {
         throw new Error("API not configured");
@@ -32,7 +37,7 @@ export const useCreatePlaylist = () => {
           Name: name,
           Ids: trackIds,
           UserId: user.Id,
-          MediaType: "Audio",
+          MediaType: mediaType,
         },
       });
 

@@ -15,12 +15,17 @@ const mockShowActionSheet = jest.mocked(
   >,
 );
 const mockMarkAsPlayed = jest.fn(async (_played: boolean) => {});
+const mockOpenAddToPlaylist = jest.fn((_item: BaseItemDto) => {});
 
 jest.mock("@/hooks/useMarkAsPlayed", () => ({
   useMarkAsPlayed: () => mockMarkAsPlayed,
 }));
 jest.mock("@/hooks/useFavorite", () => ({
   useFavorite: () => ({ isFavorite: false, toggleFavorite: () => {} }),
+}));
+jest.mock("@/utils/atoms/addToPlaylist", () => ({
+  ...jest.requireActual("@/utils/atoms/addToPlaylist"),
+  useOpenAddToPlaylist: () => mockOpenAddToPlaylist,
 }));
 jest.mock("@/providers/DownloadProvider", () => ({
   useDownload: () => ({ deleteFile: () => {} }),
@@ -42,6 +47,7 @@ describe("useItemActionSheet", () => {
   beforeEach(() => {
     mockShowActionSheet.mockReset();
     mockMarkAsPlayed.mockClear();
+    mockOpenAddToPlaylist.mockClear();
   });
 
   // Jellyfin 12 (web #8063) lets a folder be marked played, the way a series
@@ -92,5 +98,30 @@ describe("useItemActionSheet", () => {
     await closed;
 
     expect(mockMarkAsPlayed).toHaveBeenCalledWith(false);
+  });
+
+  // Films and episodes go into video playlists; the picker opens at the root.
+  test.each<BaseItemKind>(["Movie", "Episode", "Series", "Season"])(
+    "opens the playlist picker for a %s",
+    async (type) => {
+      const { closed } = await present(type);
+      const { options } = mockShowActionSheet.mock.calls[0][0];
+      await mockShowActionSheet.mock.calls[0][1](
+        options.indexOf("music.track_options.add_to_playlist"),
+      );
+      await closed;
+
+      expect(mockOpenAddToPlaylist).toHaveBeenCalledWith(
+        expect.objectContaining({ Id: "item-1", Type: type }),
+      );
+    },
+  );
+
+  test("offers no playlist for a box set", async () => {
+    await present("BoxSet");
+
+    expect(mockShowActionSheet.mock.calls[0][0].options).not.toContain(
+      "music.track_options.add_to_playlist",
+    );
   });
 });

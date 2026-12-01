@@ -17,6 +17,7 @@ import { HeaderIcon } from "@/components/common/HeaderIcon";
 import { Image } from "@/components/common/ServerImage";
 import { DownloadItems } from "@/components/DownloadItem";
 import { ParallaxScrollView } from "@/components/ParallaxPage";
+import { AddToPlaylistButton } from "@/components/playlists/AddToPlaylistButton";
 import { SimilarItems } from "@/components/SimilarItems";
 import { NextUp } from "@/components/series/NextUp";
 import {
@@ -179,6 +180,9 @@ const page: React.FC = () => {
               <SyncPlayButton items={allEpisodes} title={item.Name} />
             )}
             <AddToFavorites item={item} />
+            {!Platform.isTV && !isOffline && (
+              <AddToPlaylistButton item={item} />
+            )}
             {!Platform.isTV && (
               <DownloadItems
                 size='large'
