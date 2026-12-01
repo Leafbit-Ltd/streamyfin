@@ -27,7 +27,10 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Input } from "@/components/common/Input";
 import { Text } from "@/components/common/Text";
 import { ArtworkImage } from "@/components/music/ArtworkImage";
-import { useAddToPlaylist } from "@/hooks/usePlaylistMutations";
+import {
+  type PlaylistMediaType,
+  useAddToPlaylist,
+} from "@/hooks/usePlaylistMutations";
 import { useSheetOpenState } from "@/hooks/useSheetOpenState";
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
 
@@ -36,6 +39,8 @@ interface Props {
   setOpen: (open: boolean) => void;
   trackToAdd: BaseItemDto | null;
   onCreateNew: () => void;
+  /** Lists only the playlists of this kind. Songs unless told otherwise. */
+  mediaType?: PlaylistMediaType;
 }
 
 export const PlaylistPickerSheet: React.FC<Props> = ({
@@ -43,6 +48,7 @@ export const PlaylistPickerSheet: React.FC<Props> = ({
   setOpen,
   trackToAdd,
   onCreateNew,
+  mediaType = "Audio",
 }) => {
   const bottomSheetModalRef = useRef<BottomSheetModal>(null);
   const [api] = useAtom(apiAtom);
@@ -56,7 +62,7 @@ export const PlaylistPickerSheet: React.FC<Props> = ({
 
   // Fetch all playlists
   const { data: playlists, isLoading } = useQuery({
-    queryKey: ["music-playlists-picker", user?.Id],
+    queryKey: ["music-playlists-picker", user?.Id, mediaType],
     queryFn: async () => {
       if (!api || !user?.Id) return [];
 
@@ -66,7 +72,7 @@ export const PlaylistPickerSheet: React.FC<Props> = ({
         sortBy: ["SortName"],
         sortOrder: ["Ascending"],
         recursive: true,
-        mediaTypes: ["Audio"],
+        mediaTypes: [mediaType],
       });
 
       return response.data.Items || [];
@@ -233,7 +239,11 @@ export const PlaylistPickerSheet: React.FC<Props> = ({
                       {playlist.Name}
                     </Text>
                     <Text className='text-neutral-500 text-sm'>
-                      {playlist.ChildCount} {t("music.tabs.tracks")}
+                      {mediaType === "Video"
+                        ? t("music.playlists.video_count", {
+                            count: playlist.ChildCount ?? 0,
+                          })
+                        : `${playlist.ChildCount} ${t("music.tabs.tracks")}`}
                     </Text>
                   </View>
                   {addToPlaylist.isPending && (

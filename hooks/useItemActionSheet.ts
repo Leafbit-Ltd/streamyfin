@@ -4,11 +4,16 @@ import type {
 } from "@jellyfin/sdk/lib/generated-client/models";
 import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
+import { Platform } from "react-native";
 import { useActionSheet } from "@/hooks/useActionSheet";
 import { useFavorite } from "@/hooks/useFavorite";
 import { useMarkAsPlayed } from "@/hooks/useMarkAsPlayed";
 import { useDownload } from "@/providers/DownloadProvider";
 import { useOfflineMode } from "@/providers/OfflineModeProvider";
+import {
+  canAddToVideoPlaylist,
+  useOpenAddToPlaylist,
+} from "@/utils/atoms/addToPlaylist";
 
 // What the sheet opens for. The containers (Series, Season, BoxSet, Folder) go
 // through the same played call as a single video: the server walks down from
@@ -24,8 +29,8 @@ const ACTION_SHEET_ITEM_TYPES: ReadonlySet<BaseItemKind> = new Set([
 ]);
 
 /**
- * The long-press action sheet for a media item: played state, favorite, and —
- * offline — deleting the download.
+ * The long-press action sheet for a media item: played state, favorite, adding
+ * a film or episode to a playlist, and — offline — deleting the download.
  *
  * Returns a function that presents the sheet and resolves once it closes, so a
  * caller that mounts it on demand knows when to unmount again. Unsupported item
@@ -38,6 +43,10 @@ export function useItemActionSheet(item: BaseItemDto) {
   const { isFavorite, toggleFavorite } = useFavorite(item);
   const isOffline = useOfflineMode();
   const { deleteFile } = useDownload();
+  const openAddToPlaylist = useOpenAddToPlaylist();
+  // Playlists live on the server, and the picker is a bottom sheet TV has not.
+  const canAddToPlaylist =
+    !isOffline && !Platform.isTV && canAddToVideoPlaylist(item);
 
   return useCallback((): Promise<void> => {
     if (!item.Type || !ACTION_SHEET_ITEM_TYPES.has(item.Type)) {
@@ -50,6 +59,7 @@ export function useItemActionSheet(item: BaseItemDto) {
       isFavorite
         ? t("music.track_options.remove_from_favorites")
         : t("music.track_options.add_to_favorites"),
+      ...(canAddToPlaylist ? [t("music.track_options.add_to_playlist")] : []),
       ...(isOffline ? [t("home.downloads.delete_download")] : []),
       t("common.cancel"),
     ];
@@ -72,6 +82,8 @@ export function useItemActionSheet(item: BaseItemDto) {
             await markAsPlayedStatus(false);
           } else if (selectedIndex === 2) {
             toggleFavorite();
+          } else if (canAddToPlaylist && selectedIndex === 3) {
+            openAddToPlaylist(item);
           } else if (isOffline && selectedIndex === 3 && item.Id) {
             deleteFile(item.Id);
           }
@@ -86,8 +98,9 @@ export function useItemActionSheet(item: BaseItemDto) {
     toggleFavorite,
     isOffline,
     deleteFile,
-    item.Id,
-    item.Type,
+    canAddToPlaylist,
+    openAddToPlaylist,
+    item,
     t,
   ]);
 }

@@ -144,7 +144,9 @@ export const getItemNavigation = (item: BaseItemDto, _from: string) => {
   }
 
   if (item.Type === "Playlist") {
-    if (Platform.isTV) {
+    // A playlist of films and episodes opens as a grid, with Play All; the
+    // music playlist screen plays its entries through the music player.
+    if (Platform.isTV || item.MediaType === "Video") {
       return {
         pathname: "/[libraryId]" as const,
         params: { libraryId: item.Id! },

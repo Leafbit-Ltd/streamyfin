@@ -51,6 +51,7 @@ const HEADER_ICONS = {
   watchlist: { ios: "bookmark", android: "bookmark_border" },
   more: { ios: "ellipsis", android: "more_horiz" },
   add: { ios: "plus", android: "add" },
+  playlistAdd: { ios: "text.badge.plus", android: "playlist_add" },
   edit: { ios: "pencil", android: "edit" },
   delete: { ios: "trash", android: "delete" },
   trailer: { ios: "film", android: "movie" },
