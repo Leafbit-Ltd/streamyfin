@@ -57,9 +57,10 @@ export function useItemCardBehavior({
   const api = useAtomValue(apiAtom);
   const router = useRouter();
   const segments = useSegments();
-  const [actionSheetItem, setActionSheetItem] = useState<BaseItemDto | null>(
-    null,
-  );
+  const [actionSheet, setActionSheet] = useState<{
+    item: BaseItemDto;
+    anchor?: number;
+  } | null>(null);
 
   const from = (segments as string[])[2] || "(home)";
 
@@ -121,7 +122,7 @@ export function useItemCardBehavior({
   );
 
   const handleLongPress = useCallback(
-    (id: string) => {
+    (id: string, anchor?: number) => {
       if (onLongPressId) {
         onLongPressId(id);
         return;
@@ -135,12 +136,12 @@ export function useItemCardBehavior({
         return;
       }
 
-      setActionSheetItem(item);
+      setActionSheet({ item, anchor });
     },
     [onLongPressId, onLongPressItem],
   );
 
-  const closeActionSheet = useCallback(() => setActionSheetItem(null), []);
+  const closeActionSheet = useCallback(() => setActionSheet(null), []);
 
   // Only media items have a played/favorite state to act on — but a screen
   // that handles the long press itself always gets it.
@@ -153,10 +154,11 @@ export function useItemCardBehavior({
     handlePress,
     handleLongPress: allowLongPress ? handleLongPress : undefined,
     /** Mount alongside the cards; renders nothing until a long press. */
-    actionSheet: actionSheetItem ? (
+    actionSheet: actionSheet ? (
       <ItemActionSheetHost
-        key={actionSheetItem.Id}
-        item={actionSheetItem}
+        key={actionSheet.item.Id}
+        item={actionSheet.item}
+        anchor={actionSheet.anchor}
         onClose={closeActionSheet}
       />
     ) : null,

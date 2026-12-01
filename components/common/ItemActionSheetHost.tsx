@@ -5,6 +5,8 @@ import { useItemActionSheet } from "@/hooks/useItemActionSheet";
 type Props = {
   item: BaseItemDto;
   onClose: () => void;
+  /** Native tag of the pressed view, which the sheet points at on iPad. */
+  anchor?: number;
 };
 
 /**
@@ -14,7 +16,11 @@ type Props = {
  * back an id — mounts this with `key={item.Id}` instead of rendering a
  * TouchableItemRouter per row.
  */
-export const ItemActionSheetHost: React.FC<Props> = ({ item, onClose }) => {
+export const ItemActionSheetHost: React.FC<Props> = ({
+  item,
+  onClose,
+  anchor,
+}) => {
   const showActionSheet = useItemActionSheet(item);
   // Present once per mount: the callback identity changes as the item's
   // favorite/played state settles, which must not re-open the sheet.
@@ -25,14 +31,14 @@ export const ItemActionSheetHost: React.FC<Props> = ({ item, onClose }) => {
     presented.current = true;
 
     let cancelled = false;
-    showActionSheet().finally(() => {
+    showActionSheet(anchor).finally(() => {
       if (!cancelled) onClose();
     });
 
     return () => {
       cancelled = true;
     };
-  }, [showActionSheet, onClose]);
+  }, [showActionSheet, onClose, anchor]);
 
   return null;
 };
