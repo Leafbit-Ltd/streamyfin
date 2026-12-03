@@ -1,4 +1,5 @@
-import { render, screen } from "@testing-library/react-native";
+import { fireEvent, render, screen } from "@testing-library/react-native";
+import { Platform } from "react-native";
 import type { OptionGroup } from "@/components/PlatformDropdown";
 import { PlaybackControlsSettings } from "./PlaybackControlsSettings";
 
@@ -78,5 +79,41 @@ describe("the other settings", () => {
     expect(
       screen.queryByLabelText("home.settings.other.default_quality"),
     ).toBeNull();
+  });
+});
+
+// Only an iPad's player shows its video full screen on a wired TV.
+describe("the external display setting", () => {
+  const TITLE = "home.settings.other.external_display_full_screen";
+
+  const asPad = (isPad: boolean) =>
+    Object.defineProperty(Platform, "isPad", {
+      configurable: true,
+      get: () => isPad,
+    });
+
+  afterEach(() => {
+    asPad(false);
+  });
+
+  test("is offered on an iPad, on by default", async () => {
+    asPad(true);
+    await render(<PlaybackControlsSettings />);
+
+    expect(screen.getByText(TITLE)).toBeTruthy();
+    const toggle = screen.getByRole("switch", { name: TITLE });
+    expect(toggle.props.value).toBe(true);
+
+    fireEvent(toggle, "valueChange", false);
+    expect(mockUpdateSettings).toHaveBeenCalledWith({
+      externalDisplayFullScreen: false,
+    });
+  });
+
+  test("is not offered on a phone", async () => {
+    asPad(false);
+    await render(<PlaybackControlsSettings />);
+
+    expect(screen.queryByText(TITLE)).toBeNull();
   });
 });

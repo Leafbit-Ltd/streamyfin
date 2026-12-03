@@ -151,6 +151,7 @@ export const buildNativePlayerStrings = (
   searchFailed: t("player.search_failed"),
   noSubtitlesFound: t("player.no_subtitles_found"),
   nowPlaying: t("player.now_playing"),
+  playingOnTV: t("player.playing_on_tv"),
   unlock: t("player.unlock"),
   stillWatching: t("player.still_watching"),
   continueWatching: t("player.continue_watching"),
@@ -724,6 +725,9 @@ export async function buildNativePlayerConfig(params: {
       pinchToZoomEnabled: !Platform.isTV && settings.enablePinchToZoom,
       doubleTapToSeekEnabled: !Platform.isTV && settings.enableDoubleTapToSeek,
       confirmExitEnabled: settings.confirmBeforeStoppingPlayback,
+      // Native also needs an iPad and a connected display; Apple TV has none.
+      externalDisplayFullScreen:
+        !Platform.isTV && settings.externalDisplayFullScreen !== false,
       // Server search needs connectivity; the OpenSubtitles fallback needs
       // the network either way — offline sessions hide the entry.
       subtitleSearchEnabled: !offline && !!api,

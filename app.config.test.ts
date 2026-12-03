@@ -136,6 +136,17 @@ test("registers the Cast plugin with the Jellyfin receiver on phone builds only"
   expect(resolvedPlugins(true).flat()).not.toContain("./plugins/withCast.ts");
 });
 
+// The iPad player's external display scene: phone and tablet builds only,
+// Apple TV has no external display.
+test("registers the external display scene on phone builds only", () => {
+  expect(resolvedPlugins(false)).toContain(
+    "./plugins/withExternalDisplayScene.ts",
+  );
+  expect(resolvedPlugins(true)).not.toContain(
+    "./plugins/withExternalDisplayScene.ts",
+  );
+});
+
 // app.config.ts registers the tsx require hook for the Expo CLI. Registered
 // from a spec, it lands on Node's own loader, which the Jest worker shares
 // with every spec it runs afterwards. The hook then outlives the spec that

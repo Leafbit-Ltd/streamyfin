@@ -2,7 +2,7 @@ import { Ionicons } from "@expo/vector-icons";
 import type React from "react";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { View } from "react-native";
+import { Platform, View } from "react-native";
 import { SettingSwitch } from "@/components/common/SettingSwitch";
 import { PlatformDropdown } from "@/components/PlatformDropdown";
 import { PLAYBACK_SPEEDS } from "@/components/PlaybackSpeedSelector";
@@ -144,6 +144,28 @@ export const PlaybackControlsSettings: React.FC = () => {
             }
           />
         </ListItem>
+
+        {/* Only an iPad's player draws its own picture on a wired TV. */}
+        {Platform.OS === "ios" && !Platform.isTV && Platform.isPad && (
+          <ListItem
+            title={t("home.settings.other.external_display_full_screen")}
+            subtitle={t(
+              "home.settings.other.external_display_full_screen_hint",
+            )}
+            disabled={pluginSettings?.externalDisplayFullScreen?.locked}
+          >
+            <SettingSwitch
+              accessibilityLabel={t(
+                "home.settings.other.external_display_full_screen",
+              )}
+              value={settings.externalDisplayFullScreen !== false}
+              disabled={pluginSettings?.externalDisplayFullScreen?.locked}
+              onValueChange={(externalDisplayFullScreen) =>
+                updateSettings({ externalDisplayFullScreen })
+              }
+            />
+          </ListItem>
+        )}
 
         <ListItem
           title={t("home.settings.other.default_playback_speed")}

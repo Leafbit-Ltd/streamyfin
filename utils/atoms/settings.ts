@@ -472,6 +472,8 @@ export type Settings = {
   subtitleAlignX?: "left" | "center" | "right";
   subtitleAlignY?: "top" | "center" | "bottom";
   safeAreaInControlsEnabled: boolean;
+  /** iPad: play the video full screen on a wired external display instead of mirroring. */
+  externalDisplayFullScreen: boolean;
   seerrServerUrl?: string;
   /** Seerr admin API key: signs the user in via their Jellyfin ID, no password. */
   seerrApiKey?: string;
@@ -684,6 +686,7 @@ export const defaultValues: Settings = {
   subtitleAlignX: "center",
   subtitleAlignY: "bottom",
   safeAreaInControlsEnabled: true,
+  externalDisplayFullScreen: true,
   seerrServerUrl: undefined,
   seerrApiKey: undefined,
   autoLoginSeerr: true,
