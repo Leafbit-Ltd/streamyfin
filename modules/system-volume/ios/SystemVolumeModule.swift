@@ -139,7 +139,10 @@ public class SystemVolumeModule: Module {
   }
 
   private static func foregroundWindow() -> UIWindow? {
+    // The app's own scenes: on an iPad with a TV connected, the player's
+    // external display scene is one too (mpv-player's ExternalDisplay.swift).
     let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+      .filter { $0.session.role == .windowApplication }
     let scene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
     return scene?.windows.first { $0.isKeyWindow } ?? scene?.windows.first
   }

@@ -226,6 +226,10 @@ final class PlayerViewModel: NSObject, ObservableObject {
 	private(set) var pinchToZoomEnabled = true
 	private(set) var doubleTapToSeekEnabled = false
 	private(set) var confirmExitEnabled = true
+	/// iPad: show the video full screen on a wired external display.
+	private(set) var externalDisplayFullScreen = false
+	/// The external display's scale while the video plays there, nil on the device.
+	var externalDisplayScale: CGFloat?
 	private(set) var subtitleSearchEnabled = false
 	private(set) var subtitleSearchLanguages: [SubtitleSearchLanguageRecord] = []
 	private(set) var videoWidth: Int?
@@ -559,6 +563,7 @@ final class PlayerViewModel: NSObject, ObservableObject {
 		pinchToZoomEnabled = config.ui.pinchToZoomEnabled
 		doubleTapToSeekEnabled = config.ui.doubleTapToSeekEnabled
 		confirmExitEnabled = config.ui.confirmExitEnabled
+		externalDisplayFullScreen = config.ui.externalDisplayFullScreen
 		subtitleSearchEnabled = config.ui.subtitleSearchEnabled
 		subtitleSearchLanguages = config.ui.subtitleSearchLanguages
 		subtitleScale = config.subtitleStyle?.scale ?? 1.0
@@ -1075,7 +1080,12 @@ final class PlayerViewModel: NSObject, ObservableObject {
 		var effectiveScale = subtitleScale * subtitleScaleMultiplier
 		if let videoWidth, let videoHeight, videoWidth > 0, videoHeight > 0 {
 			let surface = playerSurfaceSize
-			let pixelScale = SceneGeometry.displayScale()
+			// The TV's scale while the video is on it. Otherwise the app's own
+			// scene: with a TV connected, the first foreground scene can be the
+			// TV's (ExternalDisplay.swift).
+			let pixelScale = externalDisplayScale
+				?? ApplicationScenes.windowScene()?.traitCollection.displayScale
+				?? SceneGeometry.displayScale()
 			let width = Double(surface.width * pixelScale)
 			let height = Double(surface.height * pixelScale)
 			let widthScale = width / Double(videoWidth)

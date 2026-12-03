@@ -27,6 +27,13 @@ final class NativePlayerViewController: UIViewController {
 	#endif
 
 	private let videoContainerView = UIView()
+	#if os(iOS)
+	/// Shown where the video was while it plays on an external display.
+	private let externalDisplayPlaceholder = ExternalDisplayPlaceholderView()
+	/// The display layer is in the external display's window: layout here
+	/// leaves its frame alone.
+	private var videoOnExternalDisplay = false
+	#endif
 	#if os(tvOS)
 	/// UIKit-side focus orchestration between the stacked layer hosts —
 	/// see TVFocusCoordinator for the sequencing contract.
@@ -126,6 +133,13 @@ final class NativePlayerViewController: UIViewController {
 			rendering.displayLayer.frame = view.bounds
 			videoContainerView.layer.addSublayer(rendering.displayLayer)
 		}
+
+		#if os(iOS)
+		externalDisplayPlaceholder.isHidden = true
+		externalDisplayPlaceholder.frame = videoContainerView.bounds
+		externalDisplayPlaceholder.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+		videoContainerView.addSubview(externalDisplayPlaceholder)
+		#endif
 
 		#if os(tvOS)
 		// The TV chrome is tvOS 26+ by design (native glass menus etc.) —
@@ -316,13 +330,21 @@ final class NativePlayerViewController: UIViewController {
 		CATransaction.begin()
 		CATransaction.setDisableActions(true)
 		videoContainerView.frame = view.bounds
-		if let rendering {
+		if let rendering, !isVideoOnExternalDisplay {
 			rendering.displayLayer.frame = zoomAwareLayerFrame()
 			rendering.displayLayer.contentsScale = SceneGeometry.displayScale(for: view)
 			rendering.syncSubtitleLayerFrame()
 		}
 		CATransaction.commit()
 		viewModel.applySubtitleScale()
+	}
+
+	private var isVideoOnExternalDisplay: Bool {
+		#if os(iOS)
+		videoOnExternalDisplay
+		#else
+		false
+		#endif
 	}
 
 	/// tvOS zoom-to-fill: AVSampleBufferDisplayLayer.videoGravity has a
@@ -362,6 +384,7 @@ final class NativePlayerViewController: UIViewController {
 		rendering?.setPictureInPictureHostVisible(true)
 		UIApplication.shared.isIdleTimerDisabled = viewModel.isPlaying
 		#if os(iOS)
+		ExternalDisplayCoordinator.shared.attach(self, enabled: viewModel.externalDisplayFullScreen)
 		becomeFirstResponder()
 		UIApplication.shared.setStatusBarHidden(!viewModel.controlsVisible, with: .none)
 		#endif
@@ -502,6 +525,10 @@ final class NativePlayerViewController: UIViewController {
 	override func viewWillDisappear(_ animated: Bool) {
 		super.viewWillDisappear(animated)
 		isViewVisible = false
+		#if os(iOS)
+		// Before PiP is disarmed: the layer comes back first.
+		ExternalDisplayCoordinator.shared.detach(self)
+		#endif
 		rendering?.setPictureInPictureHostVisible(false)
 		UIApplication.shared.isIdleTimerDisabled = false
 		#if os(iOS)
@@ -858,6 +885,43 @@ extension NativePlayerViewController: UIGestureRecognizerDelegate {
 		shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
 	) -> Bool {
 		true
+	}
+}
+#endif
+
+// MARK: - External display (iPad)
+
+#if os(iOS)
+extension NativePlayerViewController: ExternalDisplayVideoHost {
+	var externalDisplayVideoLayer: AVSampleBufferDisplayLayer? {
+		rendering?.displayLayer
+	}
+
+	var externalDisplayInPictureInPicture: Bool {
+		rendering?.isPictureInPictureActive() ?? false
+	}
+
+	func externalDisplayPlacementDidChange(_ placement: ExternalDisplayRoute.Placement) {
+		guard let rendering else { return }
+		let external = placement == .externalDisplay
+		videoOnExternalDisplay = external
+		externalDisplayPlaceholder.text = viewModel.str("playingOnTV", "Playing on TV")
+		externalDisplayPlaceholder.isHidden = !external
+		if !external {
+			viewModel.externalDisplayScale = nil
+			// Under the placeholder and everything else in the container.
+			videoContainerView.layer.insertSublayer(rendering.displayLayer, at: 0)
+			view.setNeedsLayout()
+			view.layoutIfNeeded()
+		}
+		// No picture in picture of a video that is on the TV.
+		rendering.setPictureInPictureHostVisible(!external && isViewVisible)
+	}
+
+	func externalDisplayDidLayOutVideo() {
+		viewModel.externalDisplayScale = rendering?.displayLayer.contentsScale
+		rendering?.syncSubtitleLayerFrame()
+		viewModel.applySubtitleScale()
 	}
 }
 #endif

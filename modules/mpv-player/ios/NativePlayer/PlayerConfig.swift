@@ -168,6 +168,9 @@ struct UIOptionsRecord: Record {
 	@Field var pinchToZoomEnabled: Bool = true
 	@Field var doubleTapToSeekEnabled: Bool = false
 	@Field var confirmExitEnabled: Bool = true
+	/// iPad: move the video to a wired external display while one is
+	/// connected (ExternalDisplay.swift). Off unless JS turns it on.
+	@Field var externalDisplayFullScreen: Bool = false
 	/// Remote subtitle search (online sessions with an API only).
 	@Field var subtitleSearchEnabled: Bool = false
 	@Field var subtitleSearchLanguages: [SubtitleSearchLanguageRecord] = []
@@ -178,7 +181,7 @@ struct UIOptionsRecord: Record {
 	/// subtitleSize, subtitleSync, audioSync, volumeBoost, rotate,
 	/// lockControls, unlock, zoomToFill, stillWatching, continueWatching,
 	/// goBack, endsAt, stop, stopPlayback, stopPlayingTitle,
-	/// stopPlayingConfirm — endsAt carries a %TIME% placeholder,
+	/// stopPlayingConfirm, playingOnTV — endsAt carries a %TIME% placeholder,
 	/// stopPlayingTitle a %TITLE% placeholder). Native falls
 	/// back to English for missing keys.
 	@Field var strings: [String: String] = [:]
