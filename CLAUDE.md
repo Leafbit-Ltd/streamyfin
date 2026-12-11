@@ -126,6 +126,7 @@ Build and tooling:
 - `repack-shrunk-resources-missing-attrs` | AGP 9's R8 resource shrinking leaves XML naming attributes it removed; apktool cannot relink them, so the Android repack declares them and builds again
 - `expo-prebuilt-modules-need-matching-rn` | the prebuilt ExpoModulesCore uses React core classes of the RN patch the SDK targets; expo-modules-core 58.0.30 on react-native-tvos 0.88.0-0 dies in dyld at every iOS launch while the build stays green
 - `new-swift-file-needs-pod-install` | a Swift file added to a local module joins its Pods target only after `pod install`; until then xcodebuild fails on the types it declares
+- `expo-dev-launcher-needs-ios-27-1-sdk` | expo-dev-launcher 58 guards an iOS 27.1 SDK call with `compiler(>=6.4)`, which Xcode 27.0 passes with the 27.0 SDK; `patches/expo-dev-launcher@58.0.20.patch` keeps every iOS build compiling on Xcode 27.0
 
 ## Project overview
 
