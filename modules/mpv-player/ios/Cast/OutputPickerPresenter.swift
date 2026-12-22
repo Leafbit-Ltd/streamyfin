@@ -157,7 +157,9 @@ final class OutputPickerPresenter: NSObject, UIPopoverPresentationControllerDele
   }
 
   private static func topViewController() -> UIViewController? {
+    // The app's own scenes: a connected TV is a scene too (ExternalDisplay.swift).
     let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+      .filter { $0.session.role == .windowApplication }
     let windows = scenes.filter { $0.activationState == .foregroundActive }.flatMap(\.windows)
     let window = windows.first(where: \.isKeyWindow) ?? windows.first
     var top = window?.rootViewController

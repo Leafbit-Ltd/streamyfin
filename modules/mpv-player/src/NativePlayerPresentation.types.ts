@@ -243,7 +243,8 @@ export type NativePlayerStrings = Partial<
     | "searchSubtitles"
     | "searchFailed"
     | "noSubtitlesFound"
-    | "nowPlaying",
+    | "nowPlaying"
+    | "playingOnTV",
     string
   >
 >;
@@ -276,6 +277,8 @@ export type NativePlayerUIOptions = {
   doubleTapToSeekEnabled?: boolean;
   /** false skips the "Stop playback?" dialog on Back/Menu (settings.confirmBeforeStoppingPlayback). TV only. */
   confirmExitEnabled?: boolean;
+  /** iPad: show the video full screen on a wired external display (settings.externalDisplayFullScreen). */
+  externalDisplayFullScreen?: boolean;
   /** Remote subtitle search entry in the subtitles menu (online only). */
   subtitleSearchEnabled?: boolean;
   /** ISO 639-2 codes + localized display names for the language picker. */

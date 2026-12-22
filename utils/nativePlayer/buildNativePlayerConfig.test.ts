@@ -196,6 +196,47 @@ describe("the native player's exit confirmation", () => {
   });
 });
 
+describe("the native player's external display", () => {
+  const fullScreen = async (externalDisplayFullScreen?: boolean) => {
+    jest.mocked(getStreamUrl).mockResolvedValue({
+      url: `${SERVER}/Videos/1/stream.mkv`,
+      sessionId: "session-1",
+      mediaSource: { Id: "source-1", MediaStreams: [] },
+    } as Awaited<ReturnType<typeof getStreamUrl>>);
+
+    const built = await buildNativePlayerConfig({
+      api,
+      userId: "user-1",
+      settings: {
+        playbackSpeedPerShow: {},
+        playbackSpeedPerMedia: {},
+        externalDisplayFullScreen,
+      } as Settings,
+      req: { itemId: "item-1", offline: false },
+      getDownloadedItemById: () => undefined,
+      strings: {} as NativePlayerStrings,
+      originalLabel: "Original",
+      qualityLabel: (bitrate: { key: string }) =>
+        bitrate.key === "Auto" ? "Auto" : bitrate.key,
+      item,
+    });
+    return built?.config.ui?.externalDisplayFullScreen;
+  };
+
+  test("gets the video while the setting is on", async () => {
+    expect(await fullScreen(true)).toBe(true);
+  });
+
+  // Settings saved before the setting existed have no value: on by default.
+  test("gets the video when the setting was never saved", async () => {
+    expect(await fullScreen(undefined)).toBe(true);
+  });
+
+  test("is left mirroring once the setting is off", async () => {
+    expect(await fullScreen(false)).toBe(false);
+  });
+});
+
 describe("the native player's quality", () => {
   const AUTO = { key: "Auto", value: undefined };
 

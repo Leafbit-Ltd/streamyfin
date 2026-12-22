@@ -389,6 +389,8 @@
           "UNKNOWN": "Unknown"
         },
         "safe_area_in_controls": "Safe area in controls",
+        "external_display_full_screen": "Show video full screen on external display",
+        "external_display_full_screen_hint": "On an iPad connected to a TV with a cable, play the video full screen on the TV and keep the controls on the iPad.",
         "show_custom_menu_links": "Show custom menu links",
         "show_custom_menu_links_hint": "Show the custom links your server administrator added in the web config.",
         "show_large_home_carousel": "Show large home carousel (beta)",
@@ -945,6 +947,7 @@
     "swipe_down_settings": "Swipe down for settings",
     "ends_at": "Ends at {{time}}",
     "zoom_to_fill": "Zoom to fill",
+    "playing_on_tv": "Playing on TV",
     "subtitle_sync": "Subtitle sync",
     "audio_sync": "Audio sync",
     "volume_boost": "Volume boost",

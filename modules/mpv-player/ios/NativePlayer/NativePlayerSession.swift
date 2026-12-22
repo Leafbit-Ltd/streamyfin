@@ -222,8 +222,9 @@ final class NativePlayerSession {
 		if let fromContext = presenterProvider(), fromContext.presentedViewController == nil {
 			return fromContext
 		}
-		// Fallback: walk the key window's presented chain.
-		var top = SceneGeometry.keyWindow()?.rootViewController
+		// Fallback: walk the key window's presented chain. The app's own
+		// scene: a connected TV is a scene too (ExternalDisplay.swift).
+		var top = ApplicationScenes.keyWindow()?.rootViewController
 		while let presented = top?.presentedViewController, !presented.isBeingDismissed {
 			top = presented
 		}

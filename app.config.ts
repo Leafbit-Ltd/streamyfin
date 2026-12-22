@@ -60,6 +60,10 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       { receiverAppId: "F007D354" },
     ]);
 
+    // iPad: the player's video full screen on a wired TV instead of the
+    // mirror. Apple TV has no external display.
+    config.plugins?.push("./plugins/withExternalDisplayScene.ts");
+
     config.plugins?.push([
       "expo-camera",
       {
