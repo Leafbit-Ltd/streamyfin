@@ -77,7 +77,8 @@ final class MPVPlayerEngine: NSObject, PlayerEngine {
 			self, selector: #selector(handleAudioSessionInterruption),
 			name: AVAudioSession.interruptionNotification, object: nil)
 
-		#if os(iOS)
+		// Both platforms: the display layer needs a flush after the background.
+		#if os(iOS) || os(tvOS)
 		NotificationCenter.default.addObserver(
 			self, selector: #selector(handleDidBecomeActive),
 			name: UIApplication.didBecomeActiveNotification, object: nil)
@@ -96,10 +97,17 @@ final class MPVPlayerEngine: NSObject, PlayerEngine {
 		#endif
 	}
 
-	#if os(iOS)
+	#if os(iOS) || os(tvOS)
 	@objc private func handleDidBecomeActive() {
-		guard !isShutDown, !isPictureInPictureActive() else { return }
+		guard !isShutDown else { return }
+		let inPictureInPicture = isPictureInPictureActive()
+		// tvOS paused on the way out (handleDidEnterBackground), so it takes the
+		// paused redraw.
+		renderer?.recoverDisplayLayerAfterForeground(inPictureInPicture: inPictureInPicture)
+		#if os(iOS)
+		guard !inPictureInPicture else { return }
 		renderer?.restoreSubtitlesAfterForeground()
+		#endif
 	}
 	#endif
 
