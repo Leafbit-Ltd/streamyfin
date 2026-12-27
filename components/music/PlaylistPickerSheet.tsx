@@ -25,7 +25,10 @@ import { Input } from "@/components/common/Input";
 import { Text } from "@/components/common/Text";
 import { ArtworkImage } from "@/components/music/ArtworkImage";
 import { useMusicPlaylists } from "@/hooks/useMusicPlaylists";
-import { useAddToPlaylist } from "@/hooks/usePlaylistMutations";
+import {
+  type PlaylistMediaType,
+  useAddToPlaylist,
+} from "@/hooks/usePlaylistMutations";
 import { useSafeAreaInsets } from "@/hooks/useSafeAreaInsets";
 import { useSheetOpenState } from "@/hooks/useSheetOpenState";
 import { apiAtom } from "@/providers/JellyfinProvider";
@@ -39,6 +42,8 @@ interface Props {
   setOpen: (open: boolean) => void;
   trackToAdd: BaseItemDto | null;
   onCreateNew: () => void;
+  /** Lists only the playlists of this kind. Songs unless told otherwise. */
+  mediaType?: PlaylistMediaType;
 }
 
 export const PlaylistPickerSheet: React.FC<Props> = ({
@@ -46,6 +51,7 @@ export const PlaylistPickerSheet: React.FC<Props> = ({
   setOpen,
   trackToAdd,
   onCreateNew,
+  mediaType = "Audio",
 }) => {
   const bottomSheetModalRef = useRef<BottomSheetModal>(null);
   const [api] = useAtom(apiAtom);
@@ -56,7 +62,7 @@ export const PlaylistPickerSheet: React.FC<Props> = ({
   const [search, setSearch] = useState("");
   const snapPoints = useMemo(() => ["75%"], []);
 
-  const { data: playlists, isLoading } = useMusicPlaylists(open);
+  const { data: playlists, isLoading } = useMusicPlaylists(open, mediaType);
 
   const filteredPlaylists = useMemo(() => {
     if (!playlists) return [];
@@ -210,7 +216,9 @@ export const PlaylistPickerSheet: React.FC<Props> = ({
                       ) : (
                         <View className='flex-1 items-center justify-center bg-neutral-800'>
                           <Ionicons
-                            name='musical-note'
+                            name={
+                              mediaType === "Video" ? "film" : "musical-note"
+                            }
                             size={20}
                             color='#737373'
                           />
@@ -222,7 +230,11 @@ export const PlaylistPickerSheet: React.FC<Props> = ({
                         {playlist.Name}
                       </Text>
                       <Text className='text-neutral-500 text-sm'>
-                        {playlist.ChildCount} {t("music.tabs.tracks")}
+                        {mediaType === "Video"
+                          ? t("music.playlists.video_count", {
+                              count: playlist.ChildCount ?? 0,
+                            })
+                          : `${playlist.ChildCount} ${t("music.tabs.tracks")}`}
                       </Text>
                     </View>
                     {addToPlaylist.isPending && (

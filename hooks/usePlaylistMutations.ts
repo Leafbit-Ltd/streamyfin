@@ -18,6 +18,9 @@ export const addedToPlaylistText = (t: TFunction, playlistName?: string) =>
     ? t("music.playlists.added_to", { name: playlistName })
     : t("music.playlists.added");
 
+/** What a playlist holds: songs, or films and episodes. */
+export type PlaylistMediaType = "Audio" | "Video";
+
 /**
  * Hook to create a new playlist
  */
@@ -31,9 +34,11 @@ export const useCreatePlaylist = ({ toasts = true }: MutationOptions = {}) => {
     mutationFn: async ({
       name,
       trackIds,
+      mediaType = "Audio",
     }: {
       name: string;
       trackIds?: string[];
+      mediaType?: PlaylistMediaType;
     }): Promise<string | undefined> => {
       if (!api || !user?.Id) {
         throw new Error("API not configured");
@@ -44,7 +49,7 @@ export const useCreatePlaylist = ({ toasts = true }: MutationOptions = {}) => {
           Name: name,
           Ids: trackIds,
           UserId: user.Id,
-          MediaType: "Audio",
+          MediaType: mediaType,
         },
       });
 
@@ -100,6 +105,10 @@ export const useAddToPlaylist = ({ toasts = true }: MutationOptions = {}) => {
       });
       queryClient.invalidateQueries({
         queryKey: ["music-playlist", variables.playlistId],
+      });
+      // The library page lists a video playlist's entries under this key.
+      queryClient.invalidateQueries({
+        queryKey: ["library-items", variables.playlistId],
       });
       if (toasts) toast.success(addedToPlaylistText(t, variables.playlistName));
     },
