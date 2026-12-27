@@ -2,7 +2,6 @@ import { Ionicons } from "@expo/vector-icons";
 import type {
   BaseItemDto,
   BaseItemKind,
-  CollectionType,
 } from "@jellyfin/sdk/lib/generated-client/models";
 import { getLibraryApi, getLiveTvApi } from "@jellyfin/sdk/lib/utils/api";
 import { useQuery } from "@tanstack/react-query";
@@ -12,46 +11,43 @@ import { useTranslation } from "react-i18next";
 import { type TouchableOpacityProps, View } from "react-native";
 import { Image } from "@/components/common/ServerImage";
 import { Text } from "@/components/common/Text";
+import { usePageDimensions } from "@/hooks/usePageDimensions";
+import { useTabBarLibrarySheet } from "@/hooks/useTabBarLibrarySheet";
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
 import { useSettings } from "@/utils/atoms/settings";
-import { getPrimaryImageUrl } from "@/utils/jellyfin/image/getPrimaryImageUrl";
+import { getItemImageUrl } from "@/utils/jellyfin/image/getItemImageUrl";
+import { libraryIcon } from "@/utils/library/libraryIcons";
 import { TouchableItemRouter } from "../common/TouchableItemRouter";
 
 interface Props extends TouchableOpacityProps {
   library: BaseItemDto;
 }
 
-type IconName = React.ComponentProps<typeof Ionicons>["name"];
+/** The card's height (`h-20`), in points. */
+const CARD_HEIGHT = 80;
 
-const icons: Record<CollectionType, IconName> = {
-  movies: "film",
-  tvshows: "tv",
-  music: "musical-notes",
-  books: "book",
-  homevideos: "videocam",
-  boxsets: "albums",
-  playlists: "list",
-  folders: "folder",
-  livetv: "tv",
-  musicvideos: "musical-notes",
-  photos: "images",
-  trailers: "videocam",
-  unknown: "help-circle",
-} as const;
+/** The thumbnail beside the title: the card less its `p-2`, at 2:1. */
+const THUMBNAIL_BOX = { width: 128, height: 64 };
+
 export const LibraryItemCard: React.FC<Props> = ({ library, ...props }) => {
   const [api] = useAtom(apiAtom);
   const [user] = useAtom(userAtom);
   const { settings } = useSettings();
+  const { width: windowWidth } = usePageDimensions();
+  const isCover = settings?.libraryOptions?.imageStyle === "cover";
 
   const { t } = useTranslation();
+  const showSheet = useTabBarLibrarySheet(library);
 
   const url = useMemo(
     () =>
-      getPrimaryImageUrl({
+      getItemImageUrl(
         api,
-        item: library,
-      }),
-    [api, library],
+        library,
+        "primary",
+        isCover ? { width: windowWidth, height: CARD_HEIGHT } : THUMBNAIL_BOX,
+      ),
+    [api, library, isCover, windowWidth],
   );
 
   const itemType = useMemo(() => {
@@ -88,7 +84,7 @@ export const LibraryItemCard: React.FC<Props> = ({ library, ...props }) => {
     }
 
     return nameStr;
-  }, [library.CollectionType]);
+  }, [library.CollectionType, t]);
 
   const { data: itemsCount } = useQuery({
     queryKey: ["library-count", library.Id],
@@ -117,17 +113,15 @@ export const LibraryItemCard: React.FC<Props> = ({ library, ...props }) => {
     enabled: !!api,
   });
 
-  if (!url) return null;
-
   if (settings?.libraryOptions?.display === "row") {
     return (
-      <TouchableItemRouter item={library} className='w-full px-4'>
+      <TouchableItemRouter
+        item={library}
+        onLongPress={showSheet}
+        className='w-full px-4'
+      >
         <View className='flex flex-row items-center w-full relative '>
-          <Ionicons
-            name={icons[library.CollectionType!] || "folder"}
-            size={22}
-            color={"#e5e5e5"}
-          />
+          <Ionicons name={libraryIcon(library)} size={22} color={"#e5e5e5"} />
           <Text className='text-start px-4 text-neutral-200'>
             {library.Name}
           </Text>
@@ -141,9 +135,13 @@ export const LibraryItemCard: React.FC<Props> = ({ library, ...props }) => {
     );
   }
 
-  if (settings?.libraryOptions?.imageStyle === "cover") {
+  if (isCover) {
     return (
-      <TouchableItemRouter item={library} className='w-full'>
+      <TouchableItemRouter
+        item={library}
+        onLongPress={showSheet}
+        className='w-full'
+      >
         <View className='flex justify-center rounded-xl w-full relative border border-neutral-900 h-20 '>
           <View
             style={{
@@ -156,14 +154,16 @@ export const LibraryItemCard: React.FC<Props> = ({ library, ...props }) => {
               overflow: "hidden",
             }}
           >
-            <Image
-              source={{ uri: url }}
-              style={{
-                width: "100%",
-                height: "100%",
-              }}
-              cachePolicy={"memory-disk"}
-            />
+            {url && (
+              <Image
+                source={{ uri: url }}
+                style={{
+                  width: "100%",
+                  height: "100%",
+                }}
+                cachePolicy={"memory-disk"}
+              />
+            )}
             <View
               style={{
                 position: "absolute",
@@ -175,7 +175,8 @@ export const LibraryItemCard: React.FC<Props> = ({ library, ...props }) => {
               }}
             />
           </View>
-          {settings?.libraryOptions?.showTitles && (
+          {/* Without artwork, the name is all that tells the card apart. */}
+          {(settings?.libraryOptions?.showTitles || !url) && (
             <Text className='font-bold text-lg text-start px-4'>
               {library.Name}
             </Text>
@@ -191,7 +192,7 @@ export const LibraryItemCard: React.FC<Props> = ({ library, ...props }) => {
   }
 
   return (
-    <TouchableItemRouter item={library} {...props}>
+    <TouchableItemRouter item={library} onLongPress={showSheet} {...props}>
       <View className='flex flex-row items-center justify-between rounded-xl w-full relative border bg-neutral-900 border-neutral-900 h-20'>
         <View className='flex flex-col'>
           <Text className='font-bold text-lg text-start px-4'>
@@ -203,12 +204,14 @@ export const LibraryItemCard: React.FC<Props> = ({ library, ...props }) => {
             </Text>
           )}
         </View>
-        <View className='p-2'>
-          <Image
-            source={{ uri: url }}
-            className='h-full aspect-[2/1] object-cover rounded-lg overflow-hidden'
-          />
-        </View>
+        {url && (
+          <View className='p-2'>
+            <Image
+              source={{ uri: url }}
+              className='h-full aspect-[2/1] object-cover rounded-lg overflow-hidden'
+            />
+          </View>
+        )}
       </View>
     </TouchableItemRouter>
   );

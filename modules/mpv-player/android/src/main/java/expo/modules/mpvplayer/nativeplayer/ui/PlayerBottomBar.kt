@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -26,12 +27,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,24 +46,79 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import expo.modules.mpvplayer.nativeplayer.PlayerConstants
 import expo.modules.mpvplayer.nativeplayer.PlayerViewModel
+import expo.modules.mpvplayer.nativeplayer.audio.AudioBarTimes
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
+/** The timeline runs left to right in every language: the bar's touch reads its x from the left edge, and a
+ *  mirrored layout drew the elapsed part from the right. */
 @Composable
 fun PlayerBottomBar(
     viewModel: PlayerViewModel,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    // The remote screen rests the bar while the TV has nothing to seek in: TalkBack says it disabled and adjusts nothing.
+    enabled: Boolean = true,
+    // The air on each side of the track and the times; couched, the remote screen sets none, so the ink meets its column.
+    horizontalPadding: Dp = PlayerBottomBarHorizontalPadding,
+    // The trickplay bubble's height; the remote screen's is a little larger.
+    bubbleHeight: Dp = PlayerConstants.TRICKPLAY_BUBBLE_HEIGHT_DP.dp,
+    // The audio screen's right side, in place of "Ends at" and the duration: its note, then the time left.
+    audioTimes: AudioBarTimes? = null,
+    // A book's chapter, in place of the view model's own: a book gives it no chapters.
+    chapterLine: (@Composable () -> Unit)? = null,
 ) {
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        BottomBarContent(viewModel, modifier, enabled, horizontalPadding, bubbleHeight, audioTimes, chapterLine)
+    }
+}
+
+/** The bar's air on each side, the local player's. */
+val PlayerBottomBarHorizontalPadding = 16.dp
+
+@Composable
+private fun BottomBarContent(viewModel: PlayerViewModel, modifier: Modifier, enabled: Boolean, horizontalPadding: Dp, bubbleHeight: Dp,
+    audioTimes: AudioBarTimes?, chapterLine: (@Composable () -> Unit)?,
+) {
+    // A live stream has no timeline: the badge stands where a film has its
+    // bar and its times.
+    if (viewModel.isLive) {
+        Row(
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(horizontal = horizontalPadding, vertical = 12.dp)
+        ) {
+            LiveBadge(
+                text = viewModel.strings.get("live"),
+                fontSize = 12.sp,
+                padding = PaddingValues(horizontal = 8.dp, vertical = 3.dp)
+            )
+        }
+        return
+    }
+
     val duration = viewModel.duration
-    val position = if (viewModel.isScrubbing) viewModel.scrubPosition else viewModel.displayPosition
+    val position = viewModel.barPosition
     val progress = if (duration > 0) (position / duration).coerceIn(0.0, 1.0) else 0.0
     val cacheProgress = if (duration > 0) ((position + viewModel.cacheSeconds) / duration).coerceIn(0.0, 1.0) else 0.0
 
@@ -69,10 +128,12 @@ fun PlayerBottomBar(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .padding(horizontal = horizontalPadding, vertical = 12.dp)
     ) {
         // Chapter name on the left above the scrubber
-        currentChapter?.name?.let { chName ->
+        if (chapterLine != null) {
+            Box(Modifier.padding(bottom = 6.dp)) { chapterLine() }
+        } else currentChapter?.name?.let { chName ->
             Text(
                 text = chName,
                 color = Color.White.copy(alpha = 0.75f),
@@ -90,7 +151,9 @@ fun PlayerBottomBar(
             progress = progress,
             cacheProgress = cacheProgress,
             position = position,
-            duration = duration
+            duration = duration,
+            enabled = enabled,
+            bubbleHeight = bubbleHeight,
         )
 
         Spacer(modifier = Modifier.height(8.dp))
@@ -105,7 +168,8 @@ fun PlayerBottomBar(
                 text = formatTimeSec(position),
                 color = Color.White,
                 fontSize = 12.sp,
-                fontWeight = FontWeight.Medium
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.spokenAs("player-elapsed", viewModel, ::formatTimeSec)
             )
 
             Spacer(modifier = Modifier.weight(1f))
@@ -115,7 +179,18 @@ fun PlayerBottomBar(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (duration > 0 && position < duration) {
+                if (audioTimes != null) {
+                    audioTimes.note?.let { note ->
+                        Text(
+                            text = note,
+                            color = Color.White.copy(alpha = 0.6f),
+                            autoSize = TextAutoSize.StepBased(minFontSize = 5.5.sp, maxFontSize = 11.sp, stepSize = 0.5.sp),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                    }
+                } else if (duration > 0 && position < duration) {
                     val endsAt = calculateEndsAt(duration - position)
                     Text(
                         text = viewModel.strings.formatEndsAt(endsAt),
@@ -124,14 +199,29 @@ fun PlayerBottomBar(
                     )
                 }
 
+                // Not a local fun: two references to one are equal whatever it captured, and TalkBack kept the last length.
+                val timeAt = { sec: Double ->
+                    if (audioTimes != null) "-" + formatTimeSec(audioTimes.remaining(sec, duration, viewModel.speed)) else formatTimeSec(duration)
+                }
                 Text(
-                    text = formatTimeSec(duration),
+                    text = timeAt(position),
                     color = Color.White.copy(alpha = 0.7f),
                     fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.spokenAs("player-remaining", viewModel, timeAt)
                 )
             }
         }
+    }
+}
+
+/** What TalkBack reads of a time that moves each second: see [rememberSpokenPosition]. */
+@Composable
+private fun Modifier.spokenAs(tag: String, viewModel: PlayerViewModel, time: (Double) -> String): Modifier {
+    val said by rememberSpokenPosition(viewModel, tag)
+    return clearAndSetSemantics {
+        text = AnnotatedString(time(said))
+        cursorTag(tag)
     }
 }
 
@@ -141,9 +231,13 @@ private fun ScrubberBar(
     progress: Double,
     cacheProgress: Double,
     position: Double,
-    duration: Double
+    duration: Double,
+    enabled: Boolean,
+    bubbleHeight: Dp,
 ) {
     var previewThumbnail by remember { mutableStateOf<Bitmap?>(null) }
+    // Read when the drag ends: the gesture's pointerInput keeps the value it started with.
+    val dragSeeks by rememberUpdatedState(enabled)
     val currentTileIndex = if (viewModel.isScrubbing) viewModel.trickplay?.tileIndex(position) else null
 
     LaunchedEffect(viewModel.isScrubbing, currentTileIndex) {
@@ -154,10 +248,20 @@ private fun ScrubberBar(
         }
     }
 
+    val lengthSec = duration.toFloat().coerceAtLeast(0f)
+    val said by rememberSpokenPosition(viewModel, "player-position")
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
-            .height(36.dp),
+            .height(36.dp)
+            // One node for TalkBack: the bar's name, the elapsed time, and a skip step per adjustment.
+            .clearAndSetSemantics {
+                contentDescription = viewModel.playbackPositionLabel
+                cursorTag("player-position")
+                stateDescription = formatTimeSec(said)
+                progressBarRangeInfo = ProgressBarRangeInfo(viewModel.positionBarValue(said), 0f..lengthSec)
+                if (enabled) setProgress { viewModel.adjustPosition(toward = it, said = said) } else disabled()
+            },
         contentAlignment = Alignment.CenterStart
     ) {
         val totalWidthPx = constraints.maxWidth.toFloat()
@@ -169,7 +273,6 @@ private fun ScrubberBar(
 
             // Width follows the trickplay thumbnail's own aspect (iOS parity),
             // so 4:3 and 2.39:1 sources aren't cropped into a 16:9 box.
-            val bubbleHeight = 84.dp
             val thumbAspect = (viewModel.trickplay?.aspectRatio ?: (16.0 / 9.0))
                 .takeIf { it.isFinite() && it > 0.0 }
                 ?.coerceIn(1.0, 2.5) ?: (16.0 / 9.0)
@@ -272,12 +375,9 @@ private fun ScrubberBar(
                                 viewModel.updateScrub(fraction * duration)
                             }
                         },
-                        onDragEnd = {
-                            viewModel.finishScrubbing(viewModel.scrubPosition)
-                        },
-                        onDragCancel = {
-                            viewModel.finishScrubbing(viewModel.scrubPosition)
-                        }
+                        onDragEnd = { viewModel.endScrubDrag(seeks = dragSeeks) },
+                        // The inert bar takes the gesture away as it disables: that cancel seeks nothing.
+                        onDragCancel = { viewModel.endScrubDrag(seeks = dragSeeks) }
                     )
                 }
         ) {

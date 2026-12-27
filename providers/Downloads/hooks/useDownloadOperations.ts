@@ -16,25 +16,33 @@ import { estimateDownloadActivitySize } from "@/utils/downloadSize";
 import { logAndCaptureError } from "@/utils/log";
 import { redactCredentials } from "@/utils/redactCredentials";
 import { downloadAdditionalAssets } from "../additionalDownloads";
+import { cancelTransfer } from "../cancelledTransfers";
 import {
   clearAllDownloadedItems,
+  ensureCarriedOver,
   getAllDownloadedItems,
+  getDownloadedItemById,
+  getUnlistedCopies,
   removeDownloadedItem,
 } from "../database";
+import { withDownloadAuthorization } from "../downloadHeaders";
 import {
   calculateTotalDownloadedSize,
   deleteAllAssociatedFiles,
+  deleteFilesOfVersions,
   deletePendingDownloadFiles,
 } from "../fileOperations";
 import { buildDownloadActivityMetadata } from "../liveActivity";
 import {
   getPendingDownload,
+  pendingDownloadFileUri,
   removePendingDownload,
   savePendingDownload,
   updatePendingDownload,
 } from "../pendingDownloads";
-import type { JobStatus } from "../types";
-import { generateFilename, getDownloadToastId, uriToFilePath } from "../utils";
+import type { DownloadedItem, JobStatus } from "../types";
+import { getDownloadToastId, mediaFileName, uriToFilePath } from "../utils";
+import { clearSpeedData } from "./useDownloadSpeedCalculator";
 
 /**
  * Starts that have not finished handing their download to native yet, by item id.
@@ -50,10 +58,26 @@ import { generateFilename, getDownloadToastId, uriToFilePath } from "../utils";
  */
 type StartInFlight = {
   cancelled: boolean;
-  item: BaseItemDto;
   mediaSource: MediaSourceInfo;
+  videoFileName: string;
 };
 const startsInFlight = new Map<string, StartInFlight>();
+
+/** Deletes the files of downloads that left the list. Returns how many could not be deleted. */
+function deleteFilesOf(removed: DownloadedItem[]): number {
+  let failed = 0;
+  for (const download of removed) {
+    try {
+      deleteAllAssociatedFiles(download);
+    } catch (error) {
+      failed++;
+      console.error("Failed to delete files:", error);
+    }
+  }
+  // The room they leave can be what an unfinished carry-over was waiting for.
+  ensureCarriedOver();
+  return failed;
+}
 
 interface UseDownloadOperationsProps {
   processes: JobStatus[];
@@ -94,7 +118,16 @@ export function useDownloadOperations({
       }
 
       const processId = item.Id;
-      const start: StartInFlight = { cancelled: false, item, mediaSource };
+      const videoFileName = mediaFileName(
+        item.Id,
+        mediaSource.Id ?? item.Id,
+        "mp4",
+      );
+      const start: StartInFlight = {
+        cancelled: false,
+        mediaSource,
+        videoFileName,
+      };
 
       try {
         const deviceId = getOrSetDeviceId();
@@ -120,6 +153,7 @@ export function useDownloadOperations({
         const additionalAssets = await downloadAdditionalAssets({
           item,
           mediaSource,
+          videoFileName,
           api,
           saveImageFn: saveImage,
           saveSeriesImageFn: saveSeriesPrimaryImage,
@@ -143,7 +177,7 @@ export function useDownloadOperations({
           itemId: item.Id,
           deviceId,
           progress: 0,
-          status: "downloading",
+          status: "queued",
           timestamp: new Date(),
           mediaSource: additionalAssets.updatedMediaSource,
           maxBitrate,
@@ -159,16 +193,16 @@ export function useDownloadOperations({
         };
 
         // Cancelled before its card was up, so the cancel ran before the assets above were all
-        // written. They go now, unless the item has been started again since and owns them.
+        // written. They go now, unless the same version has been started again since and owns
+        // them.
         if (start.cancelled) {
-          if (
-            !startsInFlight.has(processId) &&
-            !getPendingDownload(processId)
-          ) {
+          const newer =
+            startsInFlight.get(processId) ?? getPendingDownload(processId);
+          if (newer?.videoFileName !== videoFileName) {
             deletePendingDownloadFiles({
               itemId: processId,
-              item,
               mediaSource,
+              videoFileName,
             });
           }
           return;
@@ -178,8 +212,6 @@ export function useDownloadOperations({
         setProcesses((prev) => [...prev, jobStatus]);
 
         // Generate destination path
-        const filename = generateFilename(item);
-        const videoFileName = `${filename}.mp4`;
         const videoFile = new File(Paths.document, videoFileName);
         const destinationPath = uriToFilePath(videoFile.uri);
 
@@ -249,7 +281,11 @@ export function useDownloadOperations({
           downloadUrl,
           destinationPath,
           activityMetadata,
-          getJellyfinHeadersForUrl(downloadUrl, api?.basePath),
+          withDownloadAuthorization(
+            downloadUrl,
+            api,
+            getJellyfinHeadersForUrl(downloadUrl, api?.basePath),
+          ),
         );
 
         // A cancel while native was taking the download found the record, so the files are
@@ -257,7 +293,7 @@ export function useDownloadOperations({
         // yet, or no longer.
         if (start.cancelled) {
           if (taskId !== -1) {
-            BackgroundDownloader.cancelDownload(taskId);
+            cancelTransfer(taskId);
           } else {
             BackgroundDownloader.cancelQueuedDownload(downloadUrl);
           }
@@ -273,6 +309,17 @@ export function useDownloadOperations({
             status: "downloading",
             taskId,
           });
+          setProcesses((prev) =>
+            prev.map((p) =>
+              p.id === processId && p.status === "queued"
+                ? {
+                    ...p,
+                    status: "downloading",
+                    startTime: p.startTime ?? new Date(),
+                  }
+                : p,
+            ),
+          );
         }
 
         toast.success(
@@ -299,7 +346,7 @@ export function useDownloadOperations({
           // A start that fails before the record is saved has still written its subtitles
           // and trickplay sheets.
           deletePendingDownloadFiles(
-            record ?? { itemId: item.Id, item, mediaSource },
+            record ?? { itemId: item.Id, mediaSource, videoFileName },
           );
         }
         toast.error(t("home.downloads.toasts.failed_to_start_download"), {
@@ -329,7 +376,7 @@ export function useDownloadOperations({
 
       if (record?.status === "downloading" && record.taskId !== undefined) {
         // Cancel active download by taskId
-        BackgroundDownloader.cancelDownload(record.taskId);
+        cancelTransfer(record.taskId);
       } else if (record) {
         // Still queued natively — cancel by URL
         BackgroundDownloader.cancelQueuedDownload(record.inputUrl);
@@ -337,6 +384,7 @@ export function useDownloadOperations({
 
       removePendingDownload(id);
       removeProcess(id);
+      clearSpeedData(id);
 
       // The record knows which files the enqueue step wrote. A start cancelled before it saved
       // one is cleaned up here as well, not when it resumes: by then the same names may belong
@@ -346,8 +394,8 @@ export function useDownloadOperations({
       } else if (start) {
         deletePendingDownloadFiles({
           itemId: id,
-          item: start.item,
           mediaSource: start.mediaSource,
+          videoFileName: start.videoFileName,
         });
       }
       toast.info(t("home.downloads.toasts.download_cancelled"));
@@ -356,52 +404,60 @@ export function useDownloadOperations({
   );
 
   const deleteFile = useCallback(
-    async (id: string) => {
-      const itemToDelete = removeDownloadedItem(id);
-
-      if (itemToDelete) {
-        try {
-          deleteAllAssociatedFiles(itemToDelete);
+    async (id: string): Promise<boolean> => {
+      const removed = removeDownloadedItem(id);
+      let failed = 0;
+      if (removed.length > 0) {
+        failed = deleteFilesOf(removed);
+        // A version the storage refused to remove leaves the title in the list.
+        if (failed === 0 && !getDownloadedItemById(id)) {
           toast.success(
             t("home.downloads.toasts.file_deleted", {
-              item: itemToDelete.item.Name,
+              item: removed[0].item.Name,
             }),
           );
-          onDataChange?.();
-        } catch (error) {
-          console.error("Failed to delete files:", error);
         }
+        onDataChange?.();
       }
+      if (failed > 0 || getDownloadedItemById(id)) {
+        // The screens that call this do not show an error of their own. They drop the promise
+        // too, so the failure is returned: a rejection would go unhandled.
+        toast.error(t("home.settings.toasts.error_deleting_files"));
+        return false;
+      }
+      return true;
     },
     [t, onDataChange],
   );
 
   const deleteItems = useCallback(
-    async (ids: string[]) => {
+    async (ids: string[]): Promise<number> => {
+      let failed = 0;
       for (const id of ids) {
-        await deleteFile(id);
+        // One that stays must not keep the others from being deleted.
+        if (!(await deleteFile(id))) failed++;
       }
+      return failed;
     },
     [deleteFile],
   );
 
   const deleteAllFiles = useCallback(async () => {
-    const allItems = getAllDownloadedItems();
-
     // Out of the database first: downloads that share a file name would otherwise keep each
     // other's files alive.
-    clearAllDownloadedItems();
+    const removed = clearAllDownloadedItems();
 
-    for (const item of allItems) {
-      try {
-        deleteAllAssociatedFiles(item);
-      } catch (error) {
-        console.error("Failed to delete file:", error);
-      }
-    }
+    const failed = deleteFilesOf(removed);
 
-    toast.success(t("home.downloads.toasts.all_files_deleted"));
     onDataChange?.();
+    // A title the storage refused to remove is still in the list. The screen reports the error.
+    const left = getAllDownloadedItems().length;
+    if (left > 0 || failed > 0) {
+      throw new Error(
+        `${left} downloads and the files of ${failed} could not be deleted`,
+      );
+    }
+    toast.success(t("home.downloads.toasts.all_files_deleted"));
   }, [t, onDataChange]);
 
   const deleteFileByType = useCallback(
@@ -420,17 +476,38 @@ export function useDownloadOperations({
         `[DELETE] Deleting ${itemsToDelete.length} items of type: ${itemType}`,
       );
 
-      for (const item of itemsToDelete) {
+      // By title: taking one off the list takes all its versions, so their files go first.
+      // The copies are read now: the first title removed can finish the carry-over, which drops them.
+      const copies = getUnlistedCopies().filter(
+        ({ item }) => item.Type === itemType,
+      );
+      const titles = new Map<string, DownloadedItem[]>();
+      for (const download of [...itemsToDelete, ...copies]) {
+        const id = download.item.Id || "";
+        titles.set(id, [...(titles.get(id) ?? []), download]);
+      }
+
+      let failed = 0;
+      for (const [id, versions] of titles) {
         try {
-          deleteAllAssociatedFiles(item);
-          removeDownloadedItem(item.item.Id || "");
+          deleteFilesOfVersions(versions);
+          removeDownloadedItem(id);
+          if (getDownloadedItemById(id)) failed++;
         } catch (error) {
+          failed++;
           console.error(
-            `Failed to delete ${itemType} file ${item.item.Name}:`,
+            `Failed to delete ${itemType} file ${versions[0].item.Name}:`,
             error,
           );
         }
       }
+      // A title that fails is not taken off the list, which is what tries the carry-over again.
+      ensureCarriedOver();
+
+      onDataChange?.();
+      // What could not be deleted is still in the list. The screen reports the error.
+      if (failed > 0)
+        throw new Error(`${failed} downloads could not be deleted`);
 
       const itemLabel =
         itemType === "Movie"
@@ -446,8 +523,6 @@ export function useDownloadOperations({
           defaultValue: `${itemsToDelete.length} ${itemLabel} deleted`,
         }),
       );
-
-      onDataChange?.();
     },
     [t, onDataChange],
   );
@@ -460,10 +535,9 @@ export function useDownloadOperations({
     // into the generic device share until completion.
     for (const process of processes) {
       try {
-        const file = new File(
-          Paths.document,
-          `${generateFilename(process.item)}.mp4`,
-        );
+        const record = getPendingDownload(process.id);
+        if (!record) continue;
+        const file = new File(pendingDownloadFileUri(record));
         if (file.exists) {
           totalSize += file.size ?? 0;
         }

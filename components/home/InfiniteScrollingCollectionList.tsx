@@ -1,5 +1,6 @@
 import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
 import {
+  hashKey,
   type QueryFunction,
   type QueryKey,
   useInfiniteQuery,
@@ -13,6 +14,8 @@ import { useSettings } from "@/utils/atoms/settings";
 interface Props extends ViewProps {
   title?: string | null;
   orientation?: "horizontal" | "vertical";
+  /** Shape of the placeholders while the row loads, see `CardRow`. */
+  skeletonAspectRatio?: number;
   disabled?: boolean;
   queryKey: QueryKey;
   queryFn: QueryFunction<BaseItemDto[], QueryKey, number>;
@@ -28,6 +31,7 @@ interface Props extends ViewProps {
 export const InfiniteScrollingCollectionList: React.FC<Props> = ({
   title,
   orientation = "vertical",
+  skeletonAspectRatio,
   disabled = false,
   queryFn,
   queryKey,
@@ -43,11 +47,16 @@ export const InfiniteScrollingCollectionList: React.FC<Props> = ({
   const hasCalledOnLoaded = useRef(false);
   const {
     data,
+    dataUpdatedAt,
+    errorUpdatedAt,
+    errorUpdateCount,
     isLoading,
+    isFetching,
     isFetchingNextPage,
     hasNextPage,
     fetchNextPage,
     isSuccess,
+    isError,
   } = useInfiniteQuery({
     queryKey: queryKey,
     queryFn: ({ pageParam = 0, ...context }) =>
@@ -68,13 +77,27 @@ export const InfiniteScrollingCollectionList: React.FC<Props> = ({
     enabled,
   });
 
-  // Notify parent when data has loaded
+  const loadGeneration = `${hashKey(queryKey)}:${dataUpdatedAt}:${errorUpdatedAt}:${errorUpdateCount}`;
+  const lastGeneration = useRef(loadGeneration);
+  const isSettled = isSuccess || isError;
+
+  // Reset loaded tracking when queryKey/fetch generation changes or while
+  // fetching (e.g. pull-to-refresh / invalidation), and notify parent once
+  // the query settles (success or error) so downstream gated sections still
+  // unlock even if a high-priority section fails.
   useEffect(() => {
-    if (isSuccess && !hasCalledOnLoaded.current && onLoaded) {
+    if (lastGeneration.current !== loadGeneration) {
+      lastGeneration.current = loadGeneration;
+      hasCalledOnLoaded.current = false;
+    }
+
+    if (isFetching) {
+      hasCalledOnLoaded.current = false;
+    } else if (isSettled && !hasCalledOnLoaded.current && onLoaded) {
       hasCalledOnLoaded.current = true;
       onLoaded();
     }
-  }, [isSuccess, onLoaded]);
+  }, [loadGeneration, isFetching, isSettled, onLoaded]);
 
   const { t } = useTranslation();
   const { settings } = useSettings();
@@ -114,6 +137,7 @@ export const InfiniteScrollingCollectionList: React.FC<Props> = ({
       useEpisodePoster={settings?.useEpisodeImagesForNextUp}
       showParentTitle={showParentTitle}
       loading={isLoading}
+      skeletonAspectRatio={skeletonAspectRatio}
       loadingMore={isFetchingNextPage}
       onEndReached={loadMore}
       hideIfEmpty={hideIfEmpty}

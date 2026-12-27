@@ -2,7 +2,14 @@ import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
 import { PixelRatio } from "react-native";
 import { makeApi } from "@/test-utils/jellyfinApi";
 import { stubReactNative } from "@/test-utils/reactNative";
-import { buildItemCards } from "./CardData";
+import {
+  buildItemCards,
+  CARD_LAYOUTS,
+  cardRowHeight,
+  cardSubtitle,
+  rowCardOffsets,
+  rowCardWidth,
+} from "./CardData";
 
 stubReactNative();
 
@@ -63,8 +70,9 @@ describe("buildItemCards artwork size", () => {
   test("leaves the request as it was on a 2x screen", () => {
     onScreenDensity(2);
 
+    // Web: 5
     expect(imageUrlOf(movie, { kind: "portrait" })).toBe(
-      `${api.basePath}/Items/movie-1/Images/Primary?fillWidth=300&quality=80&tag=poster-tag`,
+      `${api.basePath}/Items/movie-1/Images/Primary?fillWidth=300&quality=90&tag=poster-tag`,
     );
   });
 
@@ -120,14 +128,14 @@ describe("buildItemCards artwork size", () => {
     // 200 by 112.5 points. The fixed 389 pixels fell short from 3.5x up.
     onScreenDensity(3.75);
     expect(sizeOf(imageUrlOf(movie, { kind: "wide" }))).toEqual({
-      fillWidth: null,
-      fillHeight: "450",
+      fillWidth: "800",
+      fillHeight: "500",
     });
 
     onScreenDensity(2);
     expect(sizeOf(imageUrlOf(movie, { kind: "wide" }))).toEqual({
-      fillWidth: null,
-      fillHeight: "225",
+      fillWidth: "400",
+      fillHeight: "300",
     });
   });
 
@@ -143,7 +151,7 @@ describe("buildItemCards artwork size", () => {
     );
 
     expect(url).toContain("/Items/movie-1/Images/Primary?");
-    expect(sizeOf(url)).toEqual({ fillWidth: "600", fillHeight: "338" });
+    expect(sizeOf(url)).toEqual({ fillWidth: "600", fillHeight: "400" });
   });
 
   test("covers the whole wide card with an episode's own still", () => {
@@ -156,7 +164,7 @@ describe("buildItemCards artwork size", () => {
     );
 
     expect(url).toContain("/Items/episode-1/Images/Primary?");
-    expect(sizeOf(url)).toEqual({ fillWidth: "600", fillHeight: "338" });
+    expect(sizeOf(url)).toEqual({ fillWidth: "600", fillHeight: "400" });
   });
 
   test("asks for less for the small artwork of a list row", () => {
@@ -164,8 +172,8 @@ describe("buildItemCards artwork size", () => {
 
     // 128 by 72 points.
     expect(sizeOf(imageUrlOf(movie, { kind: "rowWide" }))).toEqual({
-      fillWidth: null,
-      fillHeight: "225",
+      fillWidth: "400",
+      fillHeight: "300",
     });
   });
 });
@@ -273,5 +281,134 @@ describe("buildItemCards live badge", () => {
   test("leaves anything that is not a program alone", () => {
     expect(liveOf({ Type: "Recording", IsLive: true })).toBe(false);
     expect(liveOf({ Type: "Movie", IsLive: true })).toBe(false);
+  });
+});
+
+// An episode of a "Season Unknown" has no season number: its card read
+// "Sundefined:E1100", or left the episode number out.
+describe("cardSubtitle for an episode missing a number", () => {
+  const episode: BaseItemDto = {
+    Type: "Episode",
+    Name: "The Episode",
+    SeriesName: "Example Show",
+  };
+
+  test.each([
+    ["no season", undefined, 1100, "E1100 - "],
+    ["a null season", null, 1100, "E1100 - "],
+    ["a special", 0, 3, "S0:E3 - "],
+    ["no episode", 2, undefined, ""],
+    ["neither", undefined, undefined, ""],
+  ])("%s", (_name, ParentIndexNumber, IndexNumber, start) => {
+    const item = { ...episode, ParentIndexNumber, IndexNumber };
+
+    expect(cardSubtitle(item)).toBe(`${start}Example Show`);
+    expect(cardSubtitle(item, "The Episode")).toBe(`${start}The Episode`);
+  });
+});
+
+// Square covers were drawn a poster's 118 points wide in a row that kept a
+// poster's height, so an empty band was left under them.
+describe("a square cover in a poster row", () => {
+  const album = {
+    Id: "album-1",
+    Type: "MusicAlbum",
+    Name: "Example Album",
+    ImageTags: { Primary: "cover-tag" },
+  } satisfies BaseItemDto;
+  const audiobook = { ...album, Id: "book-1", Type: "AudioBook" } as const;
+  const cardsOf = (items: BaseItemDto[]) =>
+    buildItemCards(items, { api, kind: "portrait" });
+  const padding = CARD_LAYOUTS.portrait.verticalPadding * 2;
+
+  test.each([album, audiobook])("fills a row of its own: $Type", (item) => {
+    const cards = cardsOf([item, item]);
+
+    expect(rowCardWidth("portrait", cards[0].aspectRatio)).toBe(150);
+    expect(cardRowHeight("portrait", cards)).toBe(150 + padding);
+  });
+
+  test("leaves the height to the posters it shares a row with", () => {
+    expect(cardRowHeight("portrait", cardsOf([movie, album]))).toBeCloseTo(
+      177 + padding,
+    );
+  });
+
+  test("asks for artwork of the width it is drawn at", () => {
+    onScreenDensity(3);
+
+    // 150 points is 450 pixels, where a poster's 118 points ask for 400.
+    expect(sizeOf(imageUrlOf(album, { kind: "portrait" }))).toEqual({
+      fillWidth: "500",
+      fillHeight: null,
+    });
+  });
+
+  test("keeps to its column's width in a grid", () => {
+    onScreenDensity(3);
+
+    expect(
+      sizeOf(imageUrlOf(album, { kind: "portrait", cardWidth: 118 })),
+    ).toEqual({ fillWidth: "400", fillHeight: null });
+  });
+
+  test("moves the cards after it by its own width", () => {
+    expect(
+      rowCardOffsets("portrait", cardsOf([movie, album, audiobook, movie])),
+    ).toEqual([0, 128, 288, 448]);
+  });
+});
+
+// A home videos library holds photos too, and its row is 16:9.
+describe("a photo in a landscape row", () => {
+  const ratioOf = (photo: BaseItemDto) =>
+    buildItemCards(
+      [
+        {
+          Id: "photo-1",
+          Type: "Photo",
+          ImageTags: { Primary: "photo-tag" },
+          ...photo,
+        },
+      ],
+      { api, kind: "wide" },
+    )[0].aspectRatio;
+
+  test.each(["Photo", "PhotoAlbum"] as const)(
+    "is a square when a %s is taller than wide",
+    (Type) => {
+      expect(ratioOf({ Type, PrimaryImageAspectRatio: 3 / 4 })).toBe(1);
+    },
+  );
+
+  test("keeps its own shape when it is wider", () => {
+    expect(ratioOf({ PrimaryImageAspectRatio: 4 / 3 })).toBeCloseTo(4 / 3);
+  });
+
+  test("gets no wider than the row's other cards", () => {
+    expect(ratioOf({ PrimaryImageAspectRatio: 3 })).toBeCloseTo(16 / 9);
+  });
+
+  // Jellyfin measures the file as stored, and turns it upright to serve it.
+  test("goes by how it is shown when a phone stored it sideways", () => {
+    expect(
+      ratioOf({ PrimaryImageAspectRatio: 4 / 3, ImageOrientation: "RightTop" }),
+    ).toBe(1);
+  });
+
+  // The ratio is the Primary image's, and a landscape row prefers the others.
+  test.each([
+    { ImageTags: { Primary: "photo-tag", Thumb: "thumb-tag" } },
+    { BackdropImageTags: ["backdrop-tag"] },
+  ])("an album that shows another image keeps the row's shape", (images) => {
+    expect(
+      ratioOf({ Type: "PhotoAlbum", PrimaryImageAspectRatio: 1, ...images }),
+    ).toBe(undefined);
+  });
+
+  test("a video beside it keeps the row's shape", () => {
+    expect(ratioOf({ Type: "Video", PrimaryImageAspectRatio: 1 })).toBe(
+      undefined,
+    );
   });
 });

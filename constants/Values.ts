@@ -3,6 +3,9 @@ import { Platform } from "react-native";
 
 export const TAB_HEIGHT = Platform.OS === "android" ? 58 : 74;
 
+/** Top inset after the native Apple TV tab bar settles beyond the 60pt overscan. */
+export const TVOS_TAB_BAR_TOP_INSET = 157;
+
 // Matches `w-28` poster cards (approx 112px wide, 10/15 aspect ratio) + 2 lines of text.
 export const POSTER_CAROUSEL_HEIGHT = 220;
 
@@ -66,3 +69,16 @@ export const BACKGROUND_IMAGE_TRANSITION: ImageTransition = {
   duration: BACKGROUND_IMAGE_TRANSITION_DURATION,
   skipOnCacheHit: "all",
 };
+
+// The Seerr slideshow on Android, as React Native's own Image did it there: an
+// image from the network or the disk fades in, one still in memory shows at once.
+export const SLIDESHOW_IMAGE_TRANSITION: ImageTransition = {
+  duration: BACKGROUND_IMAGE_TRANSITION_DURATION,
+  skipOnCacheHit: "memory",
+};
+
+/**
+ * Width over height of an album or audiobook cover, and of anything else a
+ * poster row draws that has no poster.
+ */
+export const SQUARE_ARTWORK_RATIO = 1;

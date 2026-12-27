@@ -1,6 +1,9 @@
 import { ItemFields } from "@jellyfin/sdk/lib/generated-client/models";
 import { getLibraryApi } from "@jellyfin/sdk/lib/utils/api";
-import { useQuery } from "@tanstack/react-query";
+import {
+  queryOptions as buildQueryOptions,
+  useQuery,
+} from "@tanstack/react-query";
 import { useAtom } from "jotai";
 import { Platform } from "react-native";
 import { useDownload } from "@/providers/DownloadProvider";
@@ -18,7 +21,12 @@ type ExtraQueryOptions = {
   staleTime?: number;
 };
 
-export const useItemQuery = (
+/**
+ * The item query's key and request, so a caller that must wait for the page's
+ * own query (Play before the full item arrived) shares its request instead of
+ * starting another.
+ */
+export const useItemQueryOptions = (
   itemId: string | undefined,
   isOffline?: boolean,
   fields?: ItemFields[],
@@ -36,8 +44,20 @@ export const useItemQuery = (
       )
     : fields;
 
-  return useQuery({
-    queryKey: ["item", itemId, finalFields],
+  return buildQueryOptions({
+    // Keep the item prefix for played/favorite updates across field selections.
+    queryKey: [
+      "item",
+      itemId,
+      {
+        source: isOffline ? "download" : "server",
+        // Not the address: it changes when the app moves between the local and
+        // the remote url of one server, and the open page would lose its item.
+        server: user?.ServerId,
+        userId: user?.Id,
+      },
+      finalFields,
+    ],
     queryFn: async () => {
       if (!itemId) throw new Error("Item ID is required");
 
@@ -68,3 +88,6 @@ export const useItemQuery = (
     ...queryOptions,
   });
 };
+
+export const useItemQuery = (...args: Parameters<typeof useItemQueryOptions>) =>
+  useQuery(useItemQueryOptions(...args));
