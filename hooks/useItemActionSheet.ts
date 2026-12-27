@@ -35,6 +35,11 @@ const ACTION_SHEET_ITEM_TYPES: ReadonlySet<BaseItemKind> = new Set([
  * Returns a function that presents the sheet and resolves once it closes, so a
  * caller that mounts it on demand knows when to unmount again. Unsupported item
  * types present nothing and resolve immediately.
+ *
+ * `anchor` is the native tag of the pressed view. iPadOS shows an action sheet
+ * as a popover, and without a view to point at it centres it on the screen,
+ * far from the poster that was pressed. The iPhone sheet always rises from the
+ * bottom, so it is only passed on iPad.
  */
 export function useItemActionSheet(
   item: BaseItemDto,
@@ -53,82 +58,87 @@ export function useItemActionSheet(
   const canAddToPlaylist =
     !isOffline && !Platform.isTV && canAddToVideoPlaylist(item);
 
-  return useCallback((): Promise<void> => {
-    // A playlist entry can always be removed, whatever its type: a video
-    // playlist holds music videos, which the played actions do not list.
-    if (
-      !onRemoveFromPlaylist &&
-      (!item.Type || !ACTION_SHEET_ITEM_TYPES.has(item.Type))
-    ) {
-      return Promise.resolve();
-    }
+  return useCallback(
+    (anchor?: number): Promise<void> => {
+      // A playlist entry can always be removed, whatever its type: a video
+      // playlist holds music videos, which the played actions do not list.
+      if (
+        !onRemoveFromPlaylist &&
+        (!item.Type || !ACTION_SHEET_ITEM_TYPES.has(item.Type))
+      ) {
+        return Promise.resolve();
+      }
 
-    const options: string[] = [
-      t("common.mark_as_played"),
-      t("common.mark_as_not_played"),
-      isFavorite
-        ? t("music.track_options.remove_from_favorites")
-        : t("music.track_options.add_to_favorites"),
-      ...(canAddToPlaylist ? [t("music.track_options.add_to_playlist")] : []),
-      ...(isOffline ? [t("home.downloads.delete_download")] : []),
-      ...(onRemoveFromPlaylist
-        ? [t("music.track_options.remove_from_playlist")]
-        : []),
-      t("common.cancel"),
-    ];
-    const cancelButtonIndex = options.length - 1;
-    // The destructive rows sit last, just above Cancel.
-    const destructiveCount =
-      (isOffline ? 1 : 0) + (onRemoveFromPlaylist ? 1 : 0);
-    const firstDestructive = cancelButtonIndex - destructiveCount;
-    // A lone row keeps the plain number the sheet has always been given.
-    const destructiveButtonIndex =
-      destructiveCount === 0
-        ? undefined
-        : destructiveCount === 1
-          ? firstDestructive
-          : [firstDestructive, firstDestructive + 1];
-    const removeIndex = onRemoveFromPlaylist ? cancelButtonIndex - 1 : -1;
+      const options: string[] = [
+        t("common.mark_as_played"),
+        t("common.mark_as_not_played"),
+        isFavorite
+          ? t("music.track_options.remove_from_favorites")
+          : t("music.track_options.add_to_favorites"),
+        ...(canAddToPlaylist ? [t("music.track_options.add_to_playlist")] : []),
+        ...(isOffline ? [t("home.downloads.delete_download")] : []),
+        ...(onRemoveFromPlaylist
+          ? [t("music.track_options.remove_from_playlist")]
+          : []),
+        t("common.cancel"),
+      ];
+      const cancelButtonIndex = options.length - 1;
+      // The destructive rows sit last, just above Cancel.
+      const destructiveCount =
+        (isOffline ? 1 : 0) + (onRemoveFromPlaylist ? 1 : 0);
+      const firstDestructive = cancelButtonIndex - destructiveCount;
+      // A lone row keeps the plain number the sheet has always been given.
+      const destructiveButtonIndex =
+        destructiveCount === 0
+          ? undefined
+          : destructiveCount === 1
+            ? firstDestructive
+            : [firstDestructive, firstDestructive + 1];
+      const removeIndex = onRemoveFromPlaylist ? cancelButtonIndex - 1 : -1;
 
-    return new Promise<void>((resolve) => {
-      showActionSheetWithOptions(
-        {
-          options,
-          cancelButtonIndex,
-          destructiveButtonIndex,
-        },
-        async (selectedIndex) => {
-          if (selectedIndex === 0) {
-            await markAsPlayedStatus(true);
-          } else if (selectedIndex === 1) {
-            await markAsPlayedStatus(false);
-          } else if (selectedIndex === 2) {
-            toggleFavorite();
-          } else if (canAddToPlaylist && selectedIndex === 3) {
-            openAddToPlaylist(item);
-          } else if (isOffline && selectedIndex === 3 && item.Id) {
-            deleteFile(item.Id);
-          } else if (
-            selectedIndex !== undefined &&
-            selectedIndex === removeIndex
-          ) {
-            onRemoveFromPlaylist?.(item);
-          }
-          resolve();
-        },
-      );
-    });
-  }, [
-    showActionSheetWithOptions,
-    isFavorite,
-    markAsPlayedStatus,
-    toggleFavorite,
-    isOffline,
-    deleteFile,
-    canAddToPlaylist,
-    openAddToPlaylist,
-    onRemoveFromPlaylist,
-    item,
-    t,
-  ]);
+      return new Promise<void>((resolve) => {
+        showActionSheetWithOptions(
+          {
+            options,
+            cancelButtonIndex,
+            destructiveButtonIndex,
+            anchor:
+              Platform.OS === "ios" && Platform.isPad ? anchor : undefined,
+          },
+          async (selectedIndex) => {
+            if (selectedIndex === 0) {
+              await markAsPlayedStatus(true);
+            } else if (selectedIndex === 1) {
+              await markAsPlayedStatus(false);
+            } else if (selectedIndex === 2) {
+              toggleFavorite();
+            } else if (canAddToPlaylist && selectedIndex === 3) {
+              openAddToPlaylist(item);
+            } else if (isOffline && selectedIndex === 3 && item.Id) {
+              deleteFile(item.Id);
+            } else if (
+              selectedIndex !== undefined &&
+              selectedIndex === removeIndex
+            ) {
+              onRemoveFromPlaylist?.(item);
+            }
+            resolve();
+          },
+        );
+      });
+    },
+    [
+      showActionSheetWithOptions,
+      isFavorite,
+      markAsPlayedStatus,
+      toggleFavorite,
+      isOffline,
+      deleteFile,
+      canAddToPlaylist,
+      openAddToPlaylist,
+      onRemoveFromPlaylist,
+      item,
+      t,
+    ],
+  );
 }

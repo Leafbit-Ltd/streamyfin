@@ -7,6 +7,8 @@ type Props = {
   onClose: () => void;
   /** The item is a playlist entry: offer removing it. */
   onRemoveFromPlaylist?: (item: BaseItemDto) => void;
+  /** Native tag of the pressed view, which the sheet points at on iPad. */
+  anchor?: number;
 };
 
 /**
@@ -20,6 +22,7 @@ export const ItemActionSheetHost: React.FC<Props> = ({
   item,
   onClose,
   onRemoveFromPlaylist,
+  anchor,
 }) => {
   const showActionSheet = useItemActionSheet(item, onRemoveFromPlaylist);
   // Present once per mount: the callback identity changes as the item's
@@ -39,10 +42,10 @@ export const ItemActionSheetHost: React.FC<Props> = ({
     if (presented.current) return;
     presented.current = true;
 
-    showActionSheet().finally(() => {
+    showActionSheet(anchor).finally(() => {
       if (mounted.current) onClose();
     });
-  }, [showActionSheet, onClose]);
+  }, [showActionSheet, onClose, anchor]);
 
   return null;
 };
