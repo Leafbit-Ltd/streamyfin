@@ -1,7 +1,11 @@
 import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
 import { useSegments } from "expo-router";
 import { type PropsWithChildren, useCallback } from "react";
-import { TouchableOpacity, type TouchableOpacityProps } from "react-native";
+import {
+  type GestureResponderEvent,
+  TouchableOpacity,
+  type TouchableOpacityProps,
+} from "react-native";
 import useRouter from "@/hooks/useAppRouter";
 import { useItemActionSheet } from "@/hooks/useItemActionSheet";
 import {
@@ -26,6 +30,14 @@ export const TouchableItemRouter: React.FC<PropsWithChildren<Props>> = ({
   const showActionSheet = useItemActionSheet(item);
 
   const from = (segments as string[])[2] || "(home)";
+
+  const handleLongPress = useCallback(
+    // An accessibility long press can arrive without an event.
+    (event?: GestureResponderEvent) => {
+      showActionSheet(event?.nativeEvent?.target);
+    },
+    [showActionSheet],
+  );
 
   const handlePress = useCallback(() => {
     // Force music libraries to navigate via the explicit string route.
@@ -53,7 +65,7 @@ export const TouchableItemRouter: React.FC<PropsWithChildren<Props>> = ({
   )
     return (
       <TouchableOpacity
-        onLongPress={showActionSheet}
+        onLongPress={handleLongPress}
         onPress={handlePress}
         {...props}
       >
