@@ -2,18 +2,18 @@ import { Feather, Ionicons } from "@expo/vector-icons";
 import {
   BottomSheetBackdrop,
   type BottomSheetBackdropProps,
-  BottomSheetModal,
   BottomSheetScrollView,
 } from "@gorhom/bottom-sheet";
 import { Image } from "expo-image";
 import { forwardRef, useCallback, useImperativeHandle, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Linking, Platform, TouchableOpacity, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Button } from "@/components/Button";
+import { BottomSheetModal } from "@/components/common/BottomSheetModal";
 import { SettingSwitch } from "@/components/common/SettingSwitch";
 import { Text } from "@/components/common/Text";
 import useRouter from "@/hooks/useAppRouter";
+import { useSafeAreaInsets } from "@/hooks/useSafeAreaInsets";
 import { useSettings } from "@/utils/atoms/settings";
 import { storage } from "@/utils/mmkv";
 
@@ -245,7 +245,11 @@ export const IntroSheet = forwardRef<IntroSheetRef>((_, ref) => {
           </View>
 
           <View>
-            <Button onPress={handleDismiss} className='mt-4'>
+            <Button
+              testID='intro-done'
+              onPress={handleDismiss}
+              className='mt-4'
+            >
               {t("home.intro.done_button")}
             </Button>
             <TouchableOpacity onPress={handleGoToSettings} className='mt-4'>

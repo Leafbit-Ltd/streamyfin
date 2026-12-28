@@ -1,6 +1,12 @@
 import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react-native";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react-native";
 import { createStore, Provider as JotaiProvider } from "jotai";
 import type { DownloadedItem } from "@/providers/Downloads/types";
 import { userAtom } from "@/providers/JellyfinProvider";
@@ -116,6 +122,13 @@ jest.mock("@/components/syncplay/SyncPlayQueueButton", () => ({
 jest.mock("../PlatformDropdown", () => ({
   PlatformDropdown: ({ trigger }: { trigger: React.ReactNode }) => trigger,
 }));
+let mockRequestMore: (() => void) | undefined;
+const mockUseSeerrSeriesRequest = jest.fn(
+  (_item: unknown): (() => void) | undefined => mockRequestMore,
+);
+jest.mock("@/hooks/useSeerrSeriesRequest", () => ({
+  useSeerrSeriesRequest: (item: unknown) => mockUseSeerrSeriesRequest(item),
+}));
 
 const SERIES: BaseItemDto = { Id: "series-1", Type: "Series", Name: "Show" };
 
@@ -129,6 +142,22 @@ const episode = (season: number, name: string): DownloadedItem =>
       ParentIndexNumber: season,
       IndexNumber: 1,
       SeasonName: `Season ${season}`,
+    },
+  }) as DownloadedItem;
+
+/** An episode whose season has no number: Jellyfin names it "Season Unknown". */
+const unnumberedEpisode = (
+  name: string,
+  seasonName: string | null = "Season Unknown",
+): DownloadedItem =>
+  ({
+    item: {
+      Id: `episode-unnumbered-${name}`,
+      Type: "Episode",
+      Name: name,
+      SeriesId: SERIES.Id,
+      ParentIndexNumber: null,
+      SeasonName: seasonName,
     },
   }) as DownloadedItem;
 
@@ -148,6 +177,41 @@ const renderPicker = async (store: ReturnType<typeof createStore>) => {
   );
   return { tree, view: await render(tree()) };
 };
+
+beforeEach(() => {
+  mockRequestMore = undefined;
+});
+
+describe("SeasonPicker Request more", () => {
+  // The Seerr action only exists while the hook offers it; pressing it must
+  // reach the callback the hook returned.
+  test("renders the action and forwards its press", async () => {
+    mockRequestMore = jest.fn();
+    mockDownloads = [episode(1, "Pilot")];
+    const store = createStore();
+
+    await renderPicker(store);
+    await waitFor(() => expect(screen.getByText("Pilot")).toBeTruthy());
+
+    const button = screen.getByLabelText("seerr.request_more");
+    await fireEvent.press(button);
+
+    expect(mockRequestMore).toHaveBeenCalledTimes(1);
+    // The hook is given the series itself: the Seerr page it opens is keyed
+    // on the series' own TMDB id and poster.
+    expect(mockUseSeerrSeriesRequest).toHaveBeenCalledWith(SERIES);
+  });
+
+  test("renders no action while the hook offers none", async () => {
+    mockDownloads = [episode(1, "Pilot")];
+    const store = createStore();
+
+    await renderPicker(store);
+    await waitFor(() => expect(screen.getByText("Pilot")).toBeTruthy());
+
+    expect(screen.queryByLabelText("seerr.request_more")).toBeNull();
+  });
+});
 
 describe("SeasonPicker offline", () => {
   // #2153: with one episode downloaded in season 1 and one in season 2,
@@ -207,6 +271,69 @@ describe("SeasonPicker offline", () => {
     await waitFor(() => expect(screen.getByText("Pilot")).toBeTruthy());
     expect(mockLoaderMounts).toBe(0);
     expect(mockRowMounts).toEqual([]);
+  });
+});
+
+// #2704: offline, the seasons are read from the downloaded episodes, and those
+// whose season has no number were skipped: nothing on the page led to them.
+describe("SeasonPicker offline, episodes without a season number", () => {
+  test("lists them when the series has nothing else", async () => {
+    // Neither has an episode number: both have to be there.
+    mockDownloads = [unnumberedEpisode("Monday"), unnumberedEpisode("Tuesday")];
+
+    await renderPicker(createStore());
+
+    await waitFor(() => expect(screen.getByText("Monday")).toBeTruthy());
+    expect(screen.getByText("Tuesday")).toBeTruthy();
+    expect(screen.getByText("Season Unknown")).toBeTruthy();
+  });
+
+  test("lists them when the server named no season either", async () => {
+    mockDownloads = [unnumberedEpisode("Monday", null)];
+
+    await renderPicker(createStore());
+
+    await waitFor(() => expect(screen.getByText("Monday")).toBeTruthy());
+  });
+
+  test("keeps them apart from the numbered seasons and the specials", async () => {
+    mockDownloads = [
+      unnumberedEpisode("Monday"),
+      episode(0, "Special"),
+      episode(1, "Pilot"),
+    ];
+    const store = createStore();
+
+    await renderPicker(store);
+    await waitFor(() => expect(screen.getByText("Pilot")).toBeTruthy());
+    expect(screen.queryByText("Monday")).toBeNull();
+
+    await act(() =>
+      store.set(seasonIndexAtom, { [SERIES.Id!]: "Season Unknown" }),
+    );
+    await waitFor(() => expect(screen.getByText("Monday")).toBeTruthy());
+    expect(screen.queryByText("Special")).toBeNull();
+
+    await act(() => store.set(seasonIndexAtom, { [SERIES.Id!]: 0 }));
+    await waitFor(() => expect(screen.getByText("Special")).toBeTruthy());
+    expect(screen.queryByText("Monday")).toBeNull();
+  });
+
+  test("moves to them when the last numbered episode is deleted, and back", async () => {
+    mockDownloads = [episode(1, "Pilot"), unnumberedEpisode("Monday")];
+    const { tree, view } = await renderPicker(createStore());
+    await waitFor(() => expect(screen.getByText("Pilot")).toBeTruthy());
+
+    mockDownloads = [unnumberedEpisode("Monday")];
+    mockRefreshKey++;
+    await view.rerender(tree());
+    await waitFor(() => expect(screen.getByText("Monday")).toBeTruthy());
+
+    mockDownloads = [episode(2, "Return")];
+    mockRefreshKey++;
+    await view.rerender(tree());
+    await waitFor(() => expect(screen.getByText("Return")).toBeTruthy());
+    expect(screen.queryByText("Monday")).toBeNull();
   });
 });
 

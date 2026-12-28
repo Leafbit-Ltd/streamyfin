@@ -5,7 +5,10 @@ import type {
 import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Platform, TouchableOpacity, View } from "react-native";
-import { tagOriginalAudioTrack } from "@/utils/jellyfin/trackLabel";
+import {
+  audioDisplayTitle,
+  tagOriginalAudioTrack,
+} from "@/utils/jellyfin/trackLabel";
 import { Text } from "./common/Text";
 import { type OptionGroup, PlatformDropdown } from "./PlatformDropdown";
 
@@ -41,12 +44,19 @@ export const AudioTrackSelector: React.FC<Props> = ({
   const labelFor = useCallback(
     (audio: MediaStream, position: number) =>
       tagOriginalAudioTrack(
-        audio.DisplayTitle || `Audio Stream ${position + 1}`,
+        audioDisplayTitle(audio) || `Audio Stream ${position + 1}`,
         audio,
         originalLabel,
       ),
     [originalLabel],
   );
+
+  const selectedName =
+    selectedAudioSteam &&
+    labelFor(
+      selectedAudioSteam,
+      audioStreams?.indexOf(selectedAudioSteam) ?? 0,
+    );
 
   const optionGroups: OptionGroup[] = useMemo(
     () => [
@@ -79,13 +89,7 @@ export const AudioTrackSelector: React.FC<Props> = ({
         className='bg-neutral-900 h-10 rounded-xl border-neutral-800 border px-3 py-2 flex flex-row items-center justify-between'
         onPress={() => setOpen(true)}
       >
-        <Text numberOfLines={1}>
-          {selectedAudioSteam &&
-            labelFor(
-              selectedAudioSteam,
-              audioStreams?.indexOf(selectedAudioSteam) ?? 0,
-            )}
-        </Text>
+        <Text numberOfLines={1}>{selectedName}</Text>
       </TouchableOpacity>
     </View>
   );
@@ -97,6 +101,8 @@ export const AudioTrackSelector: React.FC<Props> = ({
       groups={optionGroups}
       trigger={trigger}
       title={t("item_card.audio")}
+      accessibilityLabel={t("item_card.audio")}
+      accessibilityValue={selectedName}
       open={open}
       onOpenChange={setOpen}
       onOptionSelect={handleOptionSelect}

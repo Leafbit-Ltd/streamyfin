@@ -4,6 +4,12 @@ import Foundation
 protocol RemoteTargetListener: AnyObject {
   func remoteTargetDidChange(_ snapshot: RemoteTargetSnapshot)
   func remoteTargetDevicesDidChange(_ devices: [TargetDevice])
+  /// A Stop waits for the server to have `device`'s receiver stop: the module asks JS to look for it there.
+  func receiverStopping(_ device: TargetDevice)
+}
+
+extension RemoteTargetListener {
+  func receiverStopping(_ device: TargetDevice) {}
 }
 
 /// What a port tells the hub: the SDK's session events, under the names the module emits, and what discovery sees.
@@ -14,6 +20,8 @@ protocol TargetPortEvents: AnyObject {
   func devicesChanged(_ devices: [TargetDevice])
   /// The receiver's volume, 0 to 1, and its mute, as the SDK reports them for the current session.
   func volumeChanged(level: Double, muted: Bool)
+  /// A Stop stopped `device`'s media and waits for the server to have the receiver's stop: see receiverStopReported.
+  func receiverStopping(_ device: TargetDevice)
 }
 
 extension TargetPortEvents {
@@ -22,6 +30,8 @@ extension TargetPortEvents {
   }
 
   func volumeChanged(level: Double, muted: Bool) {}
+
+  func receiverStopping(_ device: TargetDevice) {}
 }
 
 /// The receivers as the hub reaches them: the Cast SDK (GoogleCastTargetPort), or the fake ones a
@@ -39,6 +49,12 @@ protocol TargetPort: AnyObject {
   /// The current session's receiver volume, 0 to 1; the state follows what the SDK reports back.
   func setVolume(_ level: Double)
   func setMuted(_ muted: Bool)
+  /// The server has the stop of `deviceId`'s receiver, which a Stop waits for before it closes the receiver app.
+  func receiverStopReported(deviceId: String)
+}
+
+extension TargetPort {
+  func receiverStopReported(deviceId: String) {}
 }
 
 /// Where playback goes, for the whole process: the module publishes it to JS, and native callers
@@ -53,6 +69,8 @@ final class RemoteTargetHub {
   static let probeDiscovery = "probe"
   /// The output sheet's, while it is open.
   static let sheetDiscovery = "sheet"
+  /// The cause of a connection given up for want of an answer; the sheet reads it as a failed connection.
+  static let connectTimedOut = "The receiver never answered the connection"
 
   private struct Listener {
     let token: Int
@@ -80,6 +98,13 @@ final class RemoteTargetHub {
   // that end, since the receiver may still play the session it ends; one to another receiver ends it with a stop.
   private var endWithoutStopFrom: String?
   var log: (String) -> Void = { _ in }
+  /// The main queue's timers, set at install; without them a connection has no bound.
+  var schedule: ((Double, @escaping () -> Void) -> (() -> Void))?
+  // The receiver whose connection the bound watches, and how to call the bound off.
+  private var boundFor: String?
+  private var cancelBound: (() -> Void)?
+  // While the hub gives a connection up, the port's end waits for the cause, so both land as one change.
+  private var givingUp = false
 
   /// The same port again does nothing, so every JS reload can install it.
   func install(_ port: TargetPort) {
@@ -90,7 +115,8 @@ final class RemoteTargetHub {
     machine = RemoteTargetMachine()
     publish()
     updateDevices([])
-    // The devices come from discovery, as before the hub: a port lists none until it is asked to look.
+    // The hub lists only what the port reports: the Android port lists none until it is asked to look, the
+    // iOS port reports the SDK's list from its start.
     port.start(events: PortEvents(hub: self, port: port))
     if !discoveryOwners.isEmpty { port.startDiscovery() }
   }
@@ -117,6 +143,9 @@ final class RemoteTargetHub {
     if held && !machine.isSwitching && !current.reconnecting { return true }
     // Announced before the port is asked: its first event can come back inside connect.
     if machine.connectRequested(device) { publish() }
+    // Each request gets the whole bound: one made while another receiver still connects restarts it.
+    boundFor = nil
+    boundConnection(machine.snapshot)
     // While another device is connected, the port ends that session before this one starts: the
     // Android SDK does it on route selection, the iOS port asks for it.
     port.connect(device)
@@ -144,6 +173,11 @@ final class RemoteTargetHub {
 
   func clearFailure() {
     if machine.clearFailure() { publish() }
+  }
+
+  /// Whether the receiver plays something, from each media status: an end once it plays nothing is no failure.
+  func mediaChanged(playing: Bool) {
+    machine.mediaChanged(playing: playing)
   }
 
   /// `owner` names who asks (`appDiscovery`, `probeDiscovery`); asking twice still takes one stop.
@@ -179,8 +213,20 @@ final class RemoteTargetHub {
     updateDevices(devices)
   }
 
+  fileprivate func receiverStopping(from port: TargetPort, _ device: TargetDevice) {
+    guard port === self.port else { return }
+    liveListeners().forEach { $0.receiverStopping(device) }
+  }
+
+  /// JS read the stop of `deviceId`'s receiver on the server: a Stop waiting for it closes the receiver app.
+  func receiverStopReported(deviceId: String) {
+    port?.receiverStopReported(deviceId: deviceId)
+  }
+
   private func publish() {
+    if givingUp { return }
     let next = machine.snapshot
+    boundConnection(next)
     let changed: Bool = locked {
       guard next != publishedSnapshot else { return false }
       publishedSnapshot = next
@@ -188,6 +234,37 @@ final class RemoteTargetHub {
     }
     guard changed else { return }
     liveListeners().forEach { $0.remoteTargetDidChange(next) }
+  }
+
+  // A connection the SDK leaves without an answer read Connecting for good: a TV gone at the touch (bench, 02/12). The
+  // bound runs from the request, or from the end a switch waited for, until the state leaves Connecting; a session
+  // reconnecting is the SDK's own to bring back or end.
+  private func boundConnection(_ next: RemoteTargetSnapshot) {
+    let target = next.phase == .connecting && !next.reconnecting ? next.target : nil
+    if target?.id == boundFor { return }
+    cancelBound?()
+    cancelBound = nil
+    boundFor = target?.id
+    guard let target else { return }
+    cancelBound = schedule?(RemoteTargetConstants.connectTimeoutMs) { [weak self] in self?.giveUp(target) }
+  }
+
+  // Ended with a stop, so a launch that comes up later closes at once: nothing plays on that TV behind the phone.
+  private func giveUp(_ target: RemoteTarget) {
+    cancelBound = nil
+    boundFor = nil
+    log("Cast session startFailed: \(Self.connectTimedOut)")
+    givingUp = true
+    disconnect(stopPlayback: true)
+    givingUp = false
+    // A session the SDK already held ends in its own time, or not at all: only an end the port gave at once makes this
+    // a failure, otherwise the state follows the port's events.
+    if machine.snapshot.phase == .none {
+      _ = machine.sessionEvent(
+        "startFailed", device: TargetDevice(id: target.id, name: target.name), error: Self.connectTimedOut
+      )
+    }
+    publish()
   }
 
   private func updateDevices(_ next: [TargetDevice]) {
@@ -239,5 +316,10 @@ private final class PortEvents: TargetPortEvents {
   func devicesChanged(_ devices: [TargetDevice]) {
     guard let hub, let port else { return }
     hub.devicesChanged(from: port, devices)
+  }
+
+  func receiverStopping(_ device: TargetDevice) {
+    guard let hub, let port else { return }
+    hub.receiverStopping(from: port, device)
   }
 }

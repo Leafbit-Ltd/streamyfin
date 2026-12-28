@@ -34,7 +34,7 @@ class RemoteTargetMachineTest {
         assertTrue(machine.sessionEvent("suspended", null, null))
         assertEquals(RemoteTargetSnapshot(TargetPhase.CONNECTING, cast(livingRoom), true, null), machine.snapshot)
         assertTrue(machine.sessionEvent("ended", null, "network"))
-        assertEquals(RemoteTargetSnapshot(TargetPhase.NONE, null, false, "network", failedTarget = cast(livingRoom)), machine.snapshot)
+        assertEquals(RemoteTargetSnapshot(TargetPhase.NONE, null, false, "network", failedTarget = cast(livingRoom), lost = true), machine.snapshot)
     }
 
     @Test
@@ -138,7 +138,35 @@ class RemoteTargetMachineTest {
         val machine = connectedTo(livingRoom)
 
         assertTrue(machine.sessionEvent("ended", null, "network"))
-        assertEquals(RemoteTargetSnapshot(TargetPhase.NONE, null, false, "network", failedTarget = cast(livingRoom)), machine.snapshot)
+        assertEquals(RemoteTargetSnapshot(TargetPhase.NONE, null, false, "network", failedTarget = cast(livingRoom), lost = true), machine.snapshot)
+    }
+
+    // A receiver that plays nothing any more closes its app on its own after a while (Google's idle timeout), at the
+    // end of a queue say, and the row under the TV read that end as a failure (iPhone bench, 03/12).
+    @Test
+    fun aReceiverThatPlayedNothingEndsWithoutAnError() {
+        val machine = connectedTo(livingRoom)
+        machine.mediaChanged(playing = true)
+        machine.mediaChanged(playing = false)
+
+        assertTrue(machine.sessionEvent("ended", livingRoom, "lost", 2055))
+        assertEquals(RemoteTargetSnapshot.NONE, machine.snapshot)
+    }
+
+    @Test
+    fun aReceiverLostWhilePlayingStillEndsWithItsError() {
+        val lost = RemoteTargetSnapshot(TargetPhase.NONE, null, false, "lost", errorCode = 2055, failedTarget = cast(livingRoom), lost = true)
+        val playing = connectedTo(livingRoom).also { it.mediaChanged(playing = true) }
+        playing.sessionEvent("ended", livingRoom, "lost", 2055)
+        assertEquals("playing", lost, playing.snapshot)
+
+        // What the last session's receiver played is not the next one's.
+        val next = connectedTo(livingRoom).also { it.mediaChanged(playing = false) }
+        next.sessionEvent("ended", livingRoom, null)
+        next.sessionEvent("starting", livingRoom, null)
+        next.sessionEvent("started", livingRoom, null)
+        next.sessionEvent("ended", livingRoom, "lost", 2055)
+        assertEquals("the next session", lost, next.snapshot)
     }
 
     @Test
@@ -218,6 +246,22 @@ class RemoteTargetMachineTest {
 
         assertTrue(machine.sessionEvent("endRefused", livingRoom, "kept"))
         assertEquals(RemoteTargetSnapshot(TargetPhase.CONNECTED, cast(livingRoom), false, "kept", failedTarget = cast(livingRoom)), machine.snapshot)
+    }
+
+    // A Stop says the session is ending while it waits for the receiver's own stop: refused after that, the session is
+    // still there, and a state left Ending would take no play and no other Stop.
+    @Test
+    fun aRefusedEndAfterTheStopsWaitGivesTheReceiverBack() {
+        val machine = connectedTo(livingRoom)
+        machine.volumeChanged(0.62, false)
+        machine.disconnectRequested()
+        machine.sessionEvent("ending", livingRoom, null)
+
+        assertTrue(machine.sessionEvent("endRefused", livingRoom, "kept"))
+        assertEquals(
+            RemoteTargetSnapshot(TargetPhase.CONNECTED, cast(livingRoom), false, "kept", volume = 0.62, failedTarget = cast(livingRoom)),
+            machine.snapshot,
+        )
     }
 
     // The output sheet's slider and mute follow the receiver's own volume, as the SDK reports it.

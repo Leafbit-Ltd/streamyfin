@@ -71,10 +71,19 @@ class ReceiverChannelHub {
         return ReceiverSubscription { unsubscribe(namespace, listener) }
     }
 
-    fun send(namespace: String, text: String, done: (String?) -> Unit) {
+    /**
+     * [sessionId]: the session the send was meant for, refused with nothing sent once another one is
+     * current; null for a caller that follows the session itself (the engine).
+     */
+    fun send(namespace: String, text: String, sessionId: String? = null, done: (String?) -> Unit) {
         val port = this.port
         if (port == null || !port.isConnected) {
             done(NO_SESSION_ERROR)
+            return
+        }
+        if (sessionId != null && sessionId != port.sessionId) {
+            log?.invoke("send refused: meant for session=$sessionId, current session=${port.sessionId}")
+            done(OTHER_SESSION_ERROR)
             return
         }
         sendObserver?.invoke(namespace, text)
@@ -130,5 +139,8 @@ class ReceiverChannelHub {
     companion object {
         val shared = ReceiverChannelHub()
         const val NO_SESSION_ERROR = "No Cast session to send on"
+        const val OTHER_SESSION_ERROR = "The Cast session the send was meant for is no longer current"
+        /** How JS reads [OTHER_SESSION_ERROR] (CAST_OTHER_SESSION_ERROR_CODE in Cast.types.ts). */
+        const val OTHER_SESSION_CODE = "ERR_CAST_OTHER_SESSION"
     }
 }

@@ -1,65 +1,50 @@
 import Foundation
 
+/// iOS fails the player's AVSampleBufferDisplayLayer when it takes the app's
+/// video resources away (background, picture in picture included): status
+/// failed, AVErrorOperationInterrupted, requiresFlushToResumeDecoding. Until
+/// the layer is flushed it shows none of the frames mpv keeps sending, so the
+/// picture froze while the sound and the clock went on, and only a seek (mpv's
+/// VO flushes on seek) brought it back. The renderer used to reset mpv's
+/// decoder instead, which cleared the layer only when the switch changed the
+/// frame format. These cases pin which failures are flushed and when.
 @main
 enum DisplayLayerRecoveryTests {
-    typealias Plan = DisplayLayerRecovery.Plan
-
-    static func expect(_ actual: Plan, _ expected: Plan, _ label: String) {
+    static func expect(_ actual: DisplayLayerRecovery, _ expected: DisplayLayerRecovery, _ label: String) {
         precondition(actual == expected, "\(label): got \(actual), expected \(expected)")
     }
 
-    static func expect(_ actual: [String]?, _ expected: [String]?, _ label: String) {
-        precondition(actual == expected, "\(label): got \(String(describing: actual)), expected \(String(describing: expected))")
-    }
-
-    static func plan(
-        requiresFlush: Bool = false,
-        failed: Bool = false,
-        paused: Bool = false,
-        hasVideo: Bool = true,
-        inPictureInPicture: Bool = false
-    ) -> Plan {
-        DisplayLayerRecovery.plan(
-            requiresFlush: requiresFlush,
-            failed: failed,
-            paused: paused,
-            hasVideo: hasVideo,
-            inPictureInPicture: inPictureInPicture
-        )
-    }
-
     static func main() {
-        // The reported bug: back from the background while playing, the layer
-        // drops every frame until it is flushed. The next frame mpv draws shows,
-        // so no seek and no gap in the audio.
-        expect(plan(requiresFlush: true), Plan(flush: true, redrawSeek: false), "playing, needs flush")
-        // Paused: nothing more is drawn after a flush, so redraw the same frame.
-        expect(plan(requiresFlush: true, paused: true), Plan(flush: true, redrawSeek: true), "paused, needs flush")
-        // A failed layer also takes no buffers until it is flushed.
-        expect(plan(failed: true), Plan(flush: true, redrawSeek: false), "playing, failed")
-        expect(plan(failed: true, paused: true), Plan(flush: true, redrawSeek: true), "paused, failed")
+        expect(DisplayLayerRecovery.action(failed: false, requiresFlush: false, visible: true),
+               .none, "a rendering layer")
 
-        // A healthy layer is left alone (Control Centre, a banner, a call
-        // declined): a flush there would blank a picture that is showing.
-        expect(plan(), .nothing, "playing, healthy")
-        expect(plan(paused: true), .nothing, "paused, healthy")
+        // The reported freeze: interrupted in the background, then on screen
+        // again (the layer's scene active, or the picture in picture window,
+        // where the layer failed too on a device).
+        expect(DisplayLayerRecovery.action(failed: true, requiresFlush: true, visible: true),
+               .flush, "an interrupted layer on screen is flushed, not handed to a decoder reset")
+        // Nothing shows the video: the next frame would fail the layer again.
+        expect(DisplayLayerRecovery.action(failed: true, requiresFlush: true, visible: false),
+               .flushWhenVisible, "an interrupted layer in the background waits for the screen")
+        expect(DisplayLayerRecovery.action(failed: false, requiresFlush: true, visible: true),
+               .flush, "a layer asking for a flush gets one, whatever its status says")
 
-        // Picture in Picture owns the layer: unchanged.
-        expect(plan(requiresFlush: true, inPictureInPicture: true), .nothing, "in PiP")
-        expect(plan(failed: true, paused: true, inPictureInPicture: true), .nothing, "in PiP, paused, failed")
+        // A failure no flush clears: the layer refuses the frames themselves
+        // (a format it cannot show), so the decoder is reset, and the last reset
+        // of a run tries a software decoder's frames.
+        expect(DisplayLayerRecovery.action(failed: true, requiresFlush: false, visible: true),
+               .resetDecoder, "a failure without a flush request")
+        expect(DisplayLayerRecovery.action(failed: true, requiresFlush: false, visible: false),
+               .resetDecoder, "a failure without a flush request, off screen")
 
-        // Nothing loaded: no frame to show and no position to seek to.
-        expect(plan(requiresFlush: true, paused: true, hasVideo: false), .nothing, "no video")
-
-        // The redraw seek goes to the exact position, never a keyframe near it.
-        expect(DisplayLayerRecovery.redrawSeekCommand(position: 754.25),
-               ["seek", "754.25", "absolute+exact"], "seek command")
-        expect(DisplayLayerRecovery.redrawSeekCommand(position: 0),
-               ["seek", "0.0", "absolute+exact"], "start of file")
-        // An unknown position is never sent to mpv.
-        expect(DisplayLayerRecovery.redrawSeekCommand(position: -1), nil, "negative position")
-        expect(DisplayLayerRecovery.redrawSeekCommand(position: .nan), nil, "NaN position")
-        expect(DisplayLayerRecovery.redrawSeekCommand(position: .infinity), nil, "infinite position")
+        // A paused file sends no frame after the flush, so its frame is asked
+        // for again at the exact position.
+        precondition(DisplayLayerRecovery.redrawSeekCommand(position: 12.5) == ["seek", "12.5", "absolute+exact"],
+                     "a paused frame is redrawn with an exact seek")
+        precondition(DisplayLayerRecovery.redrawSeekCommand(position: 0) != nil, "the first frame can be redrawn")
+        for position in [-1, Double.nan, Double.infinity] {
+            precondition(DisplayLayerRecovery.redrawSeekCommand(position: position) == nil, "unusable position \(position)")
+        }
 
         print("DisplayLayerRecoveryTests passed")
     }

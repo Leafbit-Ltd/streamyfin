@@ -1,7 +1,15 @@
 import { Ionicons } from "@expo/vector-icons";
-import React, { useEffect } from "react";
+import { type Atom, atom, useAtomValue, useSetAtom } from "jotai";
+import React, { useEffect, useLayoutEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Platform, StyleSheet, TouchableOpacity, View } from "react-native";
+import {
+  type AccessibilityRole,
+  Keyboard,
+  Platform,
+  StyleSheet,
+  TouchableOpacity,
+  View,
+} from "react-native";
 import { FixedOrderMenu } from "@/components/common/FixedOrderMenu";
 import { SheetScrollView } from "@/components/common/SheetContent";
 import { Text } from "@/components/common/Text";
@@ -14,7 +22,11 @@ import { useGlobalModal } from "@/providers/GlobalModalProvider";
 const { Button, Host } = Platform.isTV
   ? ({} as typeof import("@expo/ui/swift-ui"))
   : require("@expo/ui/swift-ui");
-const { disabled } = Platform.isTV
+const {
+  accessibilityLabel: menuAccessibilityLabel,
+  accessibilityValue: menuAccessibilityValue,
+  disabled,
+} = Platform.isTV
   ? ({} as typeof import("@expo/ui/swift-ui/modifiers"))
   : require("@expo/ui/swift-ui/modifiers");
 
@@ -73,6 +85,15 @@ interface PlatformDropdownProps {
     enableDynamicSizing?: boolean;
     enablePanDownToClose?: boolean;
   };
+  /**
+   * What screen readers call the control, and what it is set to. On iOS the
+   * trigger's text never reaches VoiceOver through the SwiftUI Menu, which
+   * announces a bare pop-up button without them.
+   */
+  accessibilityLabel?: string;
+  accessibilityValue?: string;
+  /** Android: what the trigger is to screen readers. iOS's Menu names itself. */
+  accessibilityRole?: AccessibilityRole;
 }
 
 const ToggleSwitch: React.FC<{ value: boolean }> = ({ value }) => (
@@ -150,10 +171,11 @@ const OptionGroupComponent: React.FC<{ group: OptionGroup }> = ({ group }) => (
 
 const BottomSheetContent: React.FC<{
   title?: string;
-  groups: OptionGroup[];
+  groupsAtom: Atom<OptionGroup[]>;
   onOptionSelect?: (value?: any) => void;
   onClose?: () => void;
-}> = ({ title, groups, onOptionSelect, onClose }) => {
+}> = ({ title, groupsAtom, onOptionSelect, onClose }) => {
+  const groups = useAtomValue(groupsAtom);
   // Wrap the groups to call onOptionSelect when an option is pressed
   const wrappedGroups = groups.map((group) => ({
     ...group,
@@ -211,9 +233,20 @@ const PlatformDropdownComponent = ({
   onOptionSelect,
   expoUIConfig,
   bottomSheetConfig,
+  accessibilityLabel,
+  accessibilityValue,
+  accessibilityRole,
 }: PlatformDropdownProps) => {
   const { t } = useTranslation();
   const { showModal, hideModal, isVisible } = useGlobalModal();
+
+  // Android's sheet keeps the element it was opened with, and stays open after
+  // a toggle: it reads the options from here, as the last render gave them.
+  const [groupsAtom] = useState(() => atom(groups));
+  const publishGroups = useSetAtom(groupsAtom);
+  useLayoutEffect(() => {
+    publishGroups(groups);
+  }, [groups, publishGroups]);
 
   // Handle controlled open state for Android
   useEffect(() => {
@@ -221,7 +254,7 @@ const PlatformDropdownComponent = ({
       showModal(
         <BottomSheetContent
           title={title}
-          groups={groups}
+          groupsAtom={groupsAtom}
           onOptionSelect={onOptionSelect}
           onClose={() => {
             hideModal();
@@ -246,6 +279,17 @@ const PlatformDropdownComponent = ({
   }, [isVisible, controlledOpen, controlledOnOpenChange]);
 
   if (Platform.OS === "ios" && !Platform.isTV) {
+    const menuModifiers = [
+      ...(accessibilityLabel !== undefined
+        ? [
+            menuAccessibilityLabel(accessibilityLabel),
+            menuAccessibilityValue(accessibilityValue ?? ""),
+          ]
+        : []),
+      // pointerEvents='none' on the wrapper stops the touch, but SwiftUI still
+      // shows the menu as enabled; the modifier dims it.
+      ...(isDisabled ? [disabled(true)] : []),
+    ];
     // @expo/ui's <Host> can't size to content, so an in-flow invisible copy of
     // the trigger sizes the wrapper while the Host overlays the real Menu.
     return (
@@ -261,7 +305,10 @@ const PlatformDropdownComponent = ({
           // bar it was pushed down the same way, off its trigger's place.
           ignoreSafeArea='all'
         >
-          <FixedOrderMenu label={nativeLabel ?? trigger}>
+          <FixedOrderMenu
+            label={nativeLabel ?? trigger}
+            modifiers={menuModifiers.length > 0 ? menuModifiers : undefined}
+          >
             {groups.flatMap((group, groupIndex) => {
               // Check if this group has radio options
               const radioOptions = group.options.filter(
@@ -379,10 +426,12 @@ const PlatformDropdownComponent = ({
 
   // Android: Direct modal trigger
   const handlePress = () => {
+    // Up for a field on the same page, it would cover the sheet.
+    Keyboard.dismiss();
     showModal(
       <BottomSheetContent
         title={title}
-        groups={groups}
+        groupsAtom={groupsAtom}
         onOptionSelect={onOptionSelect}
         onClose={hideModal}
       />,
@@ -399,6 +448,14 @@ const PlatformDropdownComponent = ({
       onPress={handlePress}
       activeOpacity={0.7}
       disabled={isDisabled}
+      accessibilityRole={accessibilityRole}
+      accessibilityLabel={accessibilityLabel}
+      // Always an object once named: Android drops the whole description, label included, when it turns undefined.
+      accessibilityValue={
+        accessibilityLabel === undefined
+          ? undefined
+          : { text: accessibilityValue ?? "" }
+      }
     >
       {trigger || <Text className='text-white'>{t("common.open_menu")}</Text>}
     </TouchableOpacity>
@@ -416,6 +473,9 @@ export const PlatformDropdown = React.memo(
       prevProps.disabled === nextProps.disabled &&
       prevProps.groups === nextProps.groups && // Reference equality (works because we memoize groups in caller)
       prevProps.trigger === nextProps.trigger && // Reference equality
+      prevProps.accessibilityLabel === nextProps.accessibilityLabel &&
+      prevProps.accessibilityValue === nextProps.accessibilityValue &&
+      prevProps.accessibilityRole === nextProps.accessibilityRole &&
       prevProps.nativeLabel === nextProps.nativeLabel
     );
   },

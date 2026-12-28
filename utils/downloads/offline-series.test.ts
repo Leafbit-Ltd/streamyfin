@@ -3,6 +3,7 @@ import type { DownloadedItem } from "@/providers/Downloads/types";
 import {
   buildOfflineSeasons,
   downloadsKeyPart,
+  getDownloadedEpisodesForSeason,
   keepThroughDownloadRefresh,
 } from "./offline-series";
 
@@ -17,14 +18,18 @@ beforeAll(() =>
   }),
 );
 
-const episode = (season: number, seasonName?: string): DownloadedItem =>
+const episode = (
+  season: number | null,
+  seasonName?: string,
+  episodeNumber = 1,
+): DownloadedItem =>
   ({
     item: {
-      Id: `episode-${season}`,
+      Id: `episode-${season}-${episodeNumber}`,
       Type: "Episode",
       SeriesId: "series-1",
       ParentIndexNumber: season,
-      IndexNumber: 1,
+      IndexNumber: episodeNumber,
       SeasonName: seasonName,
     },
   }) as DownloadedItem;
@@ -43,6 +48,78 @@ describe("buildOfflineSeasons", () => {
     expect(
       buildOfflineSeasons([episode(1, "Saison 1")], "series-1")[0].Name,
     ).toBe("Saison 1");
+  });
+
+  // The episodes are ordered season then episode, so the first of a season is
+  // its earliest episode — the one a season name is read from.
+  test("names a season after its earliest episode's season name", () => {
+    const seasons = buildOfflineSeasons(
+      [
+        episode(1, "Wrong", 3),
+        episode(1, "Première saison", 1),
+        episode(1, undefined, 2),
+      ],
+      "series-1",
+    );
+    expect(seasons).toEqual([
+      {
+        Id: "offline-season-1",
+        IndexNumber: 1,
+        Name: "Première saison",
+        SeriesId: "series-1",
+      },
+    ]);
+  });
+
+  test("lists the seasons earliest first", () => {
+    const seasons = buildOfflineSeasons(
+      [episode(3), episode(1), episode(2)],
+      "series-1",
+    );
+    expect(seasons.map((s) => s.IndexNumber)).toEqual([1, 2, 3]);
+  });
+});
+
+// #2704: these were skipped, and nothing offline led to their episodes.
+describe("seasons without a number", () => {
+  const downloads = [
+    episode(null, "Season Unknown", 4),
+    episode(null, "Extras", 5),
+    episode(0, "Specials"),
+    episode(2, "Season 2"),
+  ];
+
+  test("come after the numbered ones, one per name", () => {
+    expect(
+      buildOfflineSeasons(downloads, "series-1").map((s) => [
+        s.IndexNumber,
+        s.Name,
+      ]),
+    ).toEqual([
+      [0, "Specials"],
+      [2, "Season 2"],
+      [undefined, "Season Unknown"],
+      [undefined, "Extras"],
+    ]);
+  });
+
+  // The player's list keys its episodes by season id.
+  test("have an id of their own when named like a season's number", () => {
+    const [numbered, named] = buildOfflineSeasons(
+      [episode(1, "Season 1"), episode(null, "1")],
+      "series-1",
+    );
+    expect(named.Id).not.toBe(numbered.Id);
+  });
+
+  test("give their own episodes, and none to the specials", () => {
+    const idsOf = (season: number | string) =>
+      getDownloadedEpisodesForSeason(downloads, "series-1", season).map(
+        (e) => e.Id,
+      );
+    expect(idsOf("Season Unknown")).toEqual(["episode-null-4"]);
+    expect(idsOf("Extras")).toEqual(["episode-null-5"]);
+    expect(idsOf(0)).toEqual(["episode-0-1"]);
   });
 });
 

@@ -1,5 +1,5 @@
 {
-  "$schema": "https://biomejs.dev/schemas/2.6.7/schema.json",
+  "$schema": "https://biomejs.dev/schemas/2.6.10/schema.json",
   "files": {
     "includes": [
       "**/*",
@@ -21,6 +21,7 @@
       "!e2e/syncplay/.state",
       "!e2e/syncplay/artifacts",
       "!docs/jellyfin-openapi-stable.json",
+      "!utils/settings/settings-manifest.json",
       "!**/*.svg",
       "!.reassure"
     ]
@@ -32,7 +33,18 @@
         "useImportType": "off",
         "noNonNullAssertion": "off",
         "noParameterAssign": "off",
-        "useLiteralEnumMembers": "off"
+        "useLiteralEnumMembers": "off",
+        "noRestrictedImports": {
+          "level": "error",
+          "options": {
+            "paths": {
+              "@gorhom/bottom-sheet": {
+                "importNames": ["BottomSheetModal", "*"],
+                "message": "Use BottomSheetModal from @/components/common/BottomSheetModal. The library's own hides the sheet's content from VoiceOver on iOS."
+              }
+            }
+          }
+        }
       },
       "complexity": {
         "noForEach": "off"
@@ -40,6 +52,9 @@
       "preset": "recommended",
       "correctness": {
         "useExhaustiveDependencies": "off"
+      },
+      "nursery": {
+        "useReactCompiler": "warn"
       },
       "suspicious": {
         "noExplicitAny": "off",
@@ -79,24 +94,47 @@
     },
     {
       "includes": [
-        "app/**/*.ts",
-        "app/**/*.tsx",
-        "components/**/*.ts",
-        "components/**/*.tsx",
-        "hooks/**/*.ts",
-        "hooks/**/*.tsx",
-        "providers/**/*.ts",
-        "providers/**/*.tsx",
-        "!**/*.test.ts",
-        "!**/*.test.tsx",
+        "{app,components,hooks,providers,utils,services}/**/*.{ts,tsx}",
+        "!**/*.test.{ts,tsx}",
         "!**/*.perf-test.tsx"
       ],
-      "plugins": ["./biome-plugins/no-dimensions-window-in-ui.grit"]
+      "plugins": [
+        {
+          "path": "./biome-plugins/no-dimensions-window-in-ui.grit",
+          "includes": ["{app,components,hooks,providers}/**"]
+        },
+        {
+          "path": "./biome-plugins/no-nativewind-viewport-size.grit",
+          "includes": ["{app,components,hooks,providers}/**"]
+        },
+        {
+          "path": "./biome-plugins/no-hand-built-image-url.grit",
+          "includes": ["**", "!utils/jellyfin/image/**"]
+        }
+      ]
+    },
+    {
+      "includes": [
+        "**/*.{ts,tsx,js,jsx,cts,mts,cjs,mjs}",
+        "!**/*.test.{ts,tsx,js,jsx,cts,mts,cjs,mjs}",
+        "!**/*.perf-test.tsx"
+      ],
+      "plugins": [
+        {
+          "path": "./biome-plugins/no-scrollview-pagination.grit",
+          "includes": ["**/*.{tsx,jsx,js}"]
+        },
+        {
+          "path": "./biome-plugins/no-raw-safe-area-insets.grit",
+          "includes": ["**", "!hooks/useSafeAreaInsets.ts"]
+        }
+      ]
     },
     {
       "includes": [
         "**/*.test.ts",
         "**/*.test.tsx",
+        "**/*.perf-test.ts",
         "**/*.perf-test.tsx",
         "test-utils/**"
       ],
@@ -104,6 +142,9 @@
         "rules": {
           "correctness": {
             "noComponentHookFactories": "off"
+          },
+          "nursery": {
+            "useReactCompiler": "off"
           }
         }
       }

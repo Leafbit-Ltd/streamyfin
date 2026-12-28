@@ -7,6 +7,7 @@ import {
   useRef,
 } from "react";
 import { ScrollView, Text, View } from "react-native";
+import type { SharedValue } from "react-native-reanimated";
 
 // Reanimated's interpolation module has no native code, so the double runs the
 // real one rather than a copy: past the range it extends unless told to clamp.
@@ -90,6 +91,10 @@ export const makeSharedValue = <Value>(initial: Value) => {
   };
 };
 
+/** A shared value double, typed as the prop or argument it stands in for. */
+export const shared = <Value>(value: Value) =>
+  makeSharedValue(value) as unknown as SharedValue<Value>;
+
 const Animated = {
   View,
   Text,
@@ -126,6 +131,7 @@ const Animated = {
 export const reanimatedModule = {
   default: Animated,
   ...Animated,
+  FadeOut: {},
   // A worklet asking for a function to run on the JS thread: here it is
   // already there.
   runOnJS:
@@ -158,6 +164,10 @@ export const reanimatedModule = {
   },
   useSharedValue: <Value>(initial: Value) =>
     useRef(makeSharedValue(initial)).current,
+  // The real one is a ref the UI thread resolves; a plain ref stands in.
+  useAnimatedRef: () => useRef(null),
+  useScrollViewOffset: (_animatedRef: unknown) =>
+    useRef(makeSharedValue(0)).current,
   useDerivedValue: <Value>(updater: () => Value) => ({ value: updater() }),
   useAnimatedStyle: (updater: () => object) => updater(),
   // The real one updates the props on the UI thread whenever a shared value

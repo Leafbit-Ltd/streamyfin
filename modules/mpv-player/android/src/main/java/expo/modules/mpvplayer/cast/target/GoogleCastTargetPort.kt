@@ -3,6 +3,7 @@ package expo.modules.mpvplayer.cast.target
 import android.content.Context
 import android.util.Log
 import androidx.annotation.MainThread
+import androidx.mediarouter.media.MediaRouteSelector
 import androidx.mediarouter.media.MediaRouter
 import com.google.android.gms.cast.Cast
 import com.google.android.gms.cast.CastDevice
@@ -28,9 +29,13 @@ internal class GoogleCastTargetPort(
     private val routes: () -> List<CastRoute>,
     private val runningSession: () -> RunningSession?,
     private val endSession: (stopPlayback: Boolean) -> Unit,
+    /** Asks the current session's receiver to stop the media it plays: false, with nothing asked, when it plays nothing. */
+    private val stopMedia: () -> Boolean,
     private val unselectRoute: () -> Unit,
     private val watchSessions: (((String, TargetDevice?, String?, Int?) -> Unit)?) -> Unit,
     private val watchRoutes: ((() -> Unit)?) -> Unit,
+    /** Asks MediaRouter again for the active scan of the routes watched: it stops one 30 s after it was asked for. */
+    private val renewActiveScan: () -> Unit,
     /** The main loop, for what has to wait until the SDK has finished the callback it is in. */
     private val schedule: (Long, () -> Unit) -> (() -> Unit),
     /** The current session's receiver volume and mute, null without a session. */
@@ -43,6 +48,7 @@ internal class GoogleCastTargetPort(
 ) : TargetPort {
     private var events: TargetPortEvents? = null
     private var discovering = false
+    private var cancelScanRenewal: (() -> Unit)? = null
     // The receiver a switch is taking the session from, until the SDK reports that session's end, and the
     // one asked back meanwhile. Its route is selected on the main loop turn after that end: the SDK's
     // cleanup of an ended session selects the default route when that session's route is selected at that
@@ -55,13 +61,23 @@ internal class GoogleCastTargetPort(
     // ended once it is up instead, which closes the app. Its events stay away from the hub until that end.
     private var endedEarly: EndedEarly? = null
 
+    // A Stop that stopped the receiver's media first, until the server has the receiver's own stop of it or the wait is
+    // over: the receiver app closes then. On the Google TV Streamer the receiver's page goes 10 to 20 ms after its app
+    // is closed, before the stop it reports can leave (bench, 15/12).
+    private var stoppingMedia: StoppingMedia? = null
+
     /** [stopWhenUp] is the stop asked, null once none is due: sent already, or another route ends the session. */
     private class EndedEarly(val device: TargetDevice, var stopWhenUp: Boolean?)
+
+    /** [lostAs] is the event the wait keeps from the hub while its session is lost, null once it is back. */
+    private class StoppingMedia(val device: TargetDevice?, val cancelWait: () -> Unit) {
+        var lostAs: String? = null
+    }
 
     override fun start(events: TargetPortEvents) {
         this.events = events
         watchSessions { event, device, error, code ->
-            if (!endedEarlyEvent(event, device)) {
+            if (!stoppingSessionEvent(event, device) && !endedEarlyEvent(event, device)) {
                 this.events?.sessionEvent(event, device, error, code)
                 // A session's volume is the receiver's: read once it is up, then followed.
                 if (event == "started" || event == "resumed") reportVolume()
@@ -85,6 +101,8 @@ internal class GoogleCastTargetPort(
     override fun setMuted(muted: Boolean) = setSessionMuted(muted)
 
     override fun stop() {
+        // No port would end that session later.
+        endStoppedMedia()
         leaving = null
         afterLeaving = null
         endedEarly = null
@@ -100,16 +118,41 @@ internal class GoogleCastTargetPort(
         if (discovering) return
         discovering = true
         watchRoutes { events?.devicesChanged(devices()) }
+        renewActiveScanLater()
         events?.devicesChanged(devices())
     }
 
     override fun stopDiscovery() {
         if (!discovering) return
         discovering = false
+        cancelScanRenewal?.invoke()
+        cancelScanRenewal = null
         watchRoutes(null)
     }
 
+    // Past MediaRouter's 30 s of active scan, Google Play services let the receivers it found go stale: selected, a
+    // TV was dropped from its routes at once, and a sheet left open 100 s stayed Connecting (bench, 02/12).
+    private fun renewActiveScanLater() {
+        cancelScanRenewal = schedule(RemoteTargetConstants.ACTIVE_SCAN_RENEW_MS) {
+            renewActiveScan()
+            // A stop reached from the renewal: nothing would cancel the next one.
+            if (discovering) renewActiveScanLater()
+        }
+    }
+
     override fun connect(device: TargetDevice) {
+        stoppingMedia?.takeIf { it.device?.id == device.id }?.let { stopping ->
+            // Asked during a Stop's wait: the same receiver comes back once its session has ended, as for a switch back.
+            dropStoppingMedia()
+            val connected = runningSession()?.connected == true
+            // Lost meanwhile, it is the SDK's to bring back or end: the hub hears it is reconnecting, as it is.
+            stopping.lostAs?.takeIf { !connected }?.let { lost ->
+                events?.sessionEvent(lost, device, null)
+                return
+            }
+            if (connected) leaving = device
+            endRunning(stopPlayback = true)
+        }
         endedEarly?.takeIf { it.device.id == device.id }?.let { early ->
             // Asked again before it was up, the session goes on and the hub follows it again; asked again while it is
             // being ended, it is selected again once it has, as for a switch back.
@@ -136,6 +179,9 @@ internal class GoogleCastTargetPort(
             events?.sessionEvent("startFailed", device, RECEIVER_BUSY)
             return
         }
+        // Asked during a Stop's wait, this route ends that session itself, with the stop. A refused one ends nothing, and
+        // the Stop stays due.
+        dropStoppingMedia()
         from?.let { leaving = it }
         // Another receiver's route ends a session ended early: no stop is due once it is selected, and that session's
         // end still stays away from the hub. A refused route selects nothing, and the stop stays due.
@@ -146,6 +192,46 @@ internal class GoogleCastTargetPort(
 
     override fun disconnect(stopPlayback: Boolean) {
         afterLeaving = null
+        // That session's end is on its way already.
+        if (stoppingMedia != null) return
+        val session = runningSession()
+        if (stopPlayback && session?.connected == true && stopMedia()) {
+            val device = session.device
+            stoppingMedia = StoppingMedia(device, schedule(RemoteTargetConstants.RECEIVER_STOP_WAIT_MS) { endStoppedMedia() })
+            events?.sessionEvent("ending", device, null)
+            device?.let { events?.receiverStopping(it) }
+            return
+        }
+        endRunning(stopPlayback)
+    }
+
+    override fun receiverStopReported(deviceId: String) {
+        if (stoppingMedia?.device?.id == deviceId) endStoppedMedia()
+    }
+
+    // The server has the receiver's stop, or the wait for it is over: the session ends as the Stop asked.
+    private fun endStoppedMedia() {
+        if (dropStoppingMedia()) endRunning(stopPlayback = true)
+    }
+
+    private fun dropStoppingMedia(): Boolean {
+        val stopping = stoppingMedia ?: return false
+        stoppingMedia = null
+        stopping.cancelWait()
+        return true
+    }
+
+    // Whether the hub is not to hear the event: a session lost, or back, during a Stop's wait is still the one that
+    // Stop ends. Gone meanwhile (the TV closed its app, another sender stopped it), it leaves nothing to end.
+    private fun stoppingSessionEvent(event: String, device: TargetDevice?): Boolean {
+        val stopping = stoppingMedia ?: return false
+        if (device != null && device.id != stopping.device?.id) return false
+        if (event == "ended" || event == "startFailed") dropStoppingMedia()
+        stopping.lostAs = event.takeIf { it == "suspended" || it == "resuming" }
+        return event in LOST_OR_BACK
+    }
+
+    private fun endRunning(stopPlayback: Boolean) {
         val session = runningSession()
         // Not up: a launch, or a suspended session reconnecting.
         val notUp = session?.device?.takeIf { !session.connected }
@@ -201,6 +287,23 @@ internal class GoogleCastTargetPort(
 
         private const val TAG = "GoogleCastTargetPort"
 
+        private val LOST_OR_BACK = setOf("suspended", "resuming", "resumed")
+
+        /** Active scan finds the receivers a passive one misses; the library needed a mounted button for this. */
+        const val DISCOVERY_FLAGS = MediaRouter.CALLBACK_FLAG_REQUEST_DISCOVERY or MediaRouter.CALLBACK_FLAG_PERFORM_ACTIVE_SCAN
+
+        /**
+         * Asks again for the active scan of [callback]. The provider service keeps one 30 s from the last discovery
+         * request that changed, and MediaRouter drops the same request again on its way (androidx mediarouter 1.8):
+         * renewed as is, the scan stopped at 30 s all the same (bench, 03/12). The request goes out passive first,
+         * then active again from [later], once the passive one is delivered. Discovery goes on in between, routes and all.
+         */
+        @MainThread
+        fun renewActiveScan(router: MediaRouter, selector: MediaRouteSelector, callback: MediaRouter.Callback, later: (() -> Unit) -> Unit) {
+            router.addCallback(selector, callback, MediaRouter.CALLBACK_FLAG_REQUEST_DISCOVERY)
+            later { router.addCallback(selector, callback, DISCOVERY_FLAGS) }
+        }
+
         fun device(device: CastDevice?): TargetDevice? =
             device?.let { device(it.deviceId, it.friendlyName, it.modelName, it.hasCapability(CastDevice.CAPABILITY_VIDEO_OUT)) }
 
@@ -233,6 +336,7 @@ internal class GoogleCastTargetPort(
             var sessionListener: SessionManagerListener<CastSession>? = null
             var routerCallback: MediaRouter.Callback? = null
             var volumeRelay: ((Double, Boolean) -> Unit)? = null
+            val mainLoop = mainLooperSchedule()
             // The session's own setters are not used: after CastSession.setVolume or setMute the session no longer
             // follows the receiver, a level or a mute set elsewhere never reaches it (bench, 04/11). The level goes
             // through the route, as the Cast dialog's slider does; the app mutes the stream, as the route has no mute.
@@ -296,6 +400,13 @@ internal class GoogleCastTargetPort(
                     sessions.currentCastSession?.let { session -> RunningSession(device(session.castDevice), session.isConnected) }
                 },
                 endSession = sessions::endCurrentSession,
+                // Only media that plays: one the TV stopped keeps its idle status, and has nothing left to report.
+                stopMedia = {
+                    val client = sessions.currentCastSession?.remoteMediaClient
+                    val playing = client?.mediaStatus?.let { CastMapping.isPlaying(it.playerState) } == true
+                    if (playing) client?.stop()
+                    playing
+                },
                 unselectRoute = { router.unselect(MediaRouter.UNSELECT_REASON_STOPPED) },
                 watchSessions = { relay ->
                     sessionListener?.let { sessions.removeSessionManagerListener(it, CastSession::class.java) }
@@ -314,16 +425,20 @@ internal class GoogleCastTargetPort(
                             override fun onRouteRemoved(router: MediaRouter, route: MediaRouter.RouteInfo) = onChange()
                             override fun onRouteChanged(router: MediaRouter, route: MediaRouter.RouteInfo) = onChange()
                         }
-                        // Active scan finds the receivers a passive one misses; the library needed a mounted button for this.
-                        router.addCallback(
-                            selector,
-                            callback,
-                            MediaRouter.CALLBACK_FLAG_REQUEST_DISCOVERY or MediaRouter.CALLBACK_FLAG_PERFORM_ACTIVE_SCAN,
-                        )
+                        router.addCallback(selector, callback, DISCOVERY_FLAGS)
                         routerCallback = callback
                     }
                 },
-                schedule = mainLooperSchedule(),
+                renewActiveScan = {
+                    val callback = routerCallback
+                    val selector = cast.mergedSelector
+                    if (callback != null && selector != null) {
+                        // A main loop turn queues behind the passive request's delivery. A discovery stopped
+                        // meanwhile took its callback away, which must not come back.
+                        renewActiveScan(router, selector, callback) { active -> mainLoop(0) { if (routerCallback === callback) active() } }
+                    }
+                },
+                schedule = mainLoop,
                 sessionVolume = { sessions.currentCastSession?.let(::levelOf) },
                 setSessionVolume = { level ->
                     val route = sessionCastRoute()

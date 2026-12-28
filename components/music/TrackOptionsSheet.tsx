@@ -2,7 +2,6 @@ import { Ionicons } from "@expo/vector-icons";
 import {
   BottomSheetBackdrop,
   type BottomSheetBackdropProps,
-  BottomSheetModal,
   BottomSheetView,
 } from "@gorhom/bottom-sheet";
 import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
@@ -21,25 +20,31 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { BottomSheetModal } from "@/components/common/BottomSheetModal";
 import { Text } from "@/components/common/Text";
 import { ArtworkImage } from "@/components/music/ArtworkImage";
 import useRouter from "@/hooks/useAppRouter";
 import { useFavorite } from "@/hooks/useFavorite";
+import { useSafeAreaInsets } from "@/hooks/useSafeAreaInsets";
 import { useSheetOpenState } from "@/hooks/useSheetOpenState";
 import {
   audioStorageEvents,
   deleteTrack,
-  downloadTrack,
   isCached,
   isPermanentDownloading,
   isPermanentlyDownloaded,
 } from "@/providers/AudioStorage";
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
 import { useMusicPlayer } from "@/providers/MusicPlayerProvider";
-import { getJellyfinHeadersForUrl } from "@/utils/customHeaders";
-import { getAudioStreamUrl } from "@/utils/jellyfin/audio/getAudioStreamUrl";
-import { getPrimaryImageUrl } from "@/utils/jellyfin/image/getPrimaryImageUrl";
+import { getItemImageUrl } from "@/utils/jellyfin/image/getItemImageUrl";
+import {
+  downloadTrackPermanently,
+  trackAlbumId,
+  trackArtistId,
+} from "@/utils/music/trackDownloads";
+
+// Layout points, shared by the box and the image request sized from it.
+const ARTWORK_SIZE = 56;
 
 interface Props {
   open: boolean;
@@ -107,14 +112,14 @@ export const TrackOptionsSheet: React.FC<Props> = ({
     [track?.Id, storageUpdateCounter],
   );
 
-  const imageUrl = useMemo(() => {
-    if (!track) return null;
-    const albumId = track.AlbumId || track.ParentId;
-    if (albumId) {
-      return `${api?.basePath}/Items/${albumId}/Images/Primary?maxHeight=200&maxWidth=200`;
-    }
-    return getPrimaryImageUrl({ api, item: track });
-  }, [api, track]);
+  const imageUrl = useMemo(
+    () =>
+      getItemImageUrl(api, track, "album", {
+        width: ARTWORK_SIZE,
+        height: ARTWORK_SIZE,
+      }),
+    [api, track],
+  );
 
   const handleDismissed = useSheetOpenState(bottomSheetModalRef, open);
 
@@ -171,14 +176,7 @@ export const TrackOptionsSheet: React.FC<Props> = ({
 
     setIsDownloadingTrack(true);
     try {
-      const result = await getAudioStreamUrl(api, user.Id, track.Id);
-      if (result?.url && !result.isTranscoding) {
-        await downloadTrack(track.Id, result.url, {
-          permanent: true,
-          container: result.mediaSource?.Container || undefined,
-          headers: getJellyfinHeadersForUrl(result.url, api?.basePath),
-        });
-      }
+      await downloadTrackPermanently(api, user.Id, track.Id);
     } catch {
       // Silent fail
     }
@@ -194,7 +192,7 @@ export const TrackOptionsSheet: React.FC<Props> = ({
   }, [track?.Id, setOpen]);
 
   const handleGoToArtist = useCallback(() => {
-    const artistId = track?.ArtistItems?.[0]?.Id;
+    const artistId = track ? trackArtistId(track) : undefined;
     if (artistId) {
       setOpen(false);
       router.push({
@@ -202,10 +200,10 @@ export const TrackOptionsSheet: React.FC<Props> = ({
         params: { artistId },
       });
     }
-  }, [track?.ArtistItems, router, setOpen]);
+  }, [track, router, setOpen]);
 
   const handleGoToAlbum = useCallback(() => {
-    const albumId = track?.AlbumId || track?.ParentId;
+    const albumId = track ? trackAlbumId(track) : undefined;
     if (albumId) {
       setOpen(false);
       router.push({
@@ -213,7 +211,7 @@ export const TrackOptionsSheet: React.FC<Props> = ({
         params: { albumId },
       });
     }
-  }, [track?.AlbumId, track?.ParentId, router, setOpen]);
+  }, [track, router, setOpen]);
 
   const handleToggleFavorite = useCallback(() => {
     if (track) {
@@ -223,8 +221,8 @@ export const TrackOptionsSheet: React.FC<Props> = ({
   }, [track, toggleFavorite, setOpen]);
 
   // Check if navigation options are available
-  const hasArtist = !!track?.ArtistItems?.[0]?.Id;
-  const hasAlbum = !!(track?.AlbumId || track?.ParentId);
+  const hasArtist = !!track && !!trackArtistId(track);
+  const hasAlbum = !!track && !!trackAlbumId(track);
 
   if (!track) return null;
 
@@ -254,8 +252,8 @@ export const TrackOptionsSheet: React.FC<Props> = ({
         <View className='flex-row items-center mb-6 px-2'>
           <View
             style={{
-              width: 56,
-              height: 56,
+              width: ARTWORK_SIZE,
+              height: ARTWORK_SIZE,
               borderRadius: 6,
               overflow: "hidden",
               backgroundColor: "#1a1a1a",

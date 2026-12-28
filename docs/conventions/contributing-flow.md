@@ -22,8 +22,9 @@ bun run test    # typecheck + unit tests + e2e bench tests + lint + format + i18
 bun run check   # the read-only Biome pass CI runs as its own job
 ```
 
-CI runs those commands as separate jobs rather than through `bun run test`, and its Expo
-Doctor step is `continue-on-error`, so a doctor warning will not fail your PR.
+CI runs those commands itself rather than through `bun run test`: lint, check, format and
+typecheck as a job each, the others together in `🔍 Lint & Test (tests)`. Its Expo Doctor step
+is `continue-on-error`, so a doctor warning will not fail your PR.
 
 Then check the change itself:
 
@@ -40,8 +41,9 @@ Then check the change itself:
   [tv.md](tv.md).
 - [CLAUDE.md](../../CLAUDE.md) still describes the code after your change. A new tab
   group, native module, provider or top-level directory belongs in it, and so does an SDK
-  bump that dates the stack section. `CLAUDE.test.ts` only covers native modules, tab
-  groups and the convention index; providers, directories and SDK bumps are on you.
+  bump that dates the stack section. `CLAUDE.test.ts` pins the architecture lists,
+  the convention and learned-facts indexes, and the `review-pr` and agent-doc
+  references in both directions; providers, directories and SDK bumps are on you.
 
 ## Writing the description
 

@@ -17,13 +17,17 @@ import {
 } from "@/providers/AudioStorage";
 import { apiAtom } from "@/providers/JellyfinProvider";
 import { useMusicPlayer } from "@/providers/MusicPlayerProvider";
-import { getPrimaryImageUrl } from "@/utils/jellyfin/image/getPrimaryImageUrl";
+import { getItemImageUrl } from "@/utils/jellyfin/image/getItemImageUrl";
 import { formatDuration } from "@/utils/time";
+
+const ARTWORK_SIZE = 44;
 
 interface Props {
   track: BaseItemDto;
   index?: number;
   queue?: BaseItemDto[];
+  /** Plays the song in place of `queue`, for a list that is not all loaded. */
+  onPlay?: (track: BaseItemDto) => void;
   showArtwork?: boolean;
   onOptionsPress?: (track: BaseItemDto) => void;
 }
@@ -32,6 +36,7 @@ export const MusicTrackItem: React.FC<Props> = ({
   track,
   index: _index,
   queue,
+  onPlay,
   showArtwork = true,
   onOptionsPress,
 }) => {
@@ -41,13 +46,14 @@ export const MusicTrackItem: React.FC<Props> = ({
   const { isConnected, serverConnected } = useNetworkStatus();
   const haptic = useHaptic("light");
 
-  const imageUrl = useMemo(() => {
-    const albumId = track.AlbumId || track.ParentId;
-    if (albumId) {
-      return `${api?.basePath}/Items/${albumId}/Images/Primary?maxHeight=100&maxWidth=100`;
-    }
-    return getPrimaryImageUrl({ api, item: track });
-  }, [api, track]);
+  const imageUrl = useMemo(
+    () =>
+      getItemImageUrl(api, track, "album", {
+        width: ARTWORK_SIZE,
+        height: ARTWORK_SIZE,
+      }),
+    [api, track],
+  );
 
   const isCurrentTrack = currentTrack?.Id === track.Id;
   const isTrackLoading = loadingTrackId === track.Id;
@@ -111,8 +117,9 @@ export const MusicTrackItem: React.FC<Props> = ({
 
   const handlePress = useCallback(() => {
     if (isUnavailableOffline) return;
-    playTrack(track, queue);
-  }, [playTrack, track, queue, isUnavailableOffline]);
+    if (onPlay) onPlay(track);
+    else playTrack(track, queue);
+  }, [playTrack, onPlay, track, queue, isUnavailableOffline]);
 
   const handleLongPress = useCallback(() => {
     onOptionsPress?.(track);
@@ -136,8 +143,8 @@ export const MusicTrackItem: React.FC<Props> = ({
       {showArtwork && (
         <View
           style={{
-            width: 44,
-            height: 44,
+            width: ARTWORK_SIZE,
+            height: ARTWORK_SIZE,
             borderRadius: 4,
             overflow: "hidden",
             backgroundColor: "#1a1a1a",

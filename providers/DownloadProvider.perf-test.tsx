@@ -1,7 +1,4 @@
-import { QueryClientProvider } from "@tanstack/react-query";
 import { screen } from "@testing-library/react-native";
-import { createStore, Provider as JotaiProvider } from "jotai";
-import { type ReactNode, useState } from "react";
 import { Text } from "react-native";
 import { measureRenders } from "reassure";
 import { DownloadProvider, useDownload } from "@/providers/DownloadProvider";
@@ -10,11 +7,12 @@ import type {
   DownloadsDatabase,
 } from "@/providers/Downloads/types";
 import { makeItems } from "@/test-utils/baseItems";
-import { usePerfQueryClient } from "@/test-utils/queryWrapper";
+import { resetPerfRunState } from "@/test-utils/perfRun";
+import { createPerfWrapper } from "@/test-utils/queryWrapper";
 
-// The database keeps the parsed index in module state, so every run after
-// the first would skip the parse that a launch pays for. Each run loads a
-// fresh copy of the module, over a fresh MMKV holding the stored index, and
+// The database keeps what it read in module state, so every run after the
+// first would skip the parse that a launch pays for. Each run loads a fresh
+// copy of the module, over a fresh MMKV holding the stored downloads, and
 // every importer reaches that copy through this forwarder.
 let mockDatabase: Record<string, unknown> = {};
 jest.mock(
@@ -78,10 +76,16 @@ const STORED_INDEX = storedIndex();
 const DOWNLOADS = 100 + SERIES * SEASONS * EPISODES_PER_SEASON;
 
 const loadColdDatabase = () => {
+  resetPerfRunState();
   jest.isolateModules(() => {
     const { storage } = jest.requireActual("@/utils/mmkv");
     storage.set("downloads.v2.json", STORED_INDEX);
-    mockDatabase = jest.requireActual("@/providers/Downloads/database");
+    const database = jest.requireActual("@/providers/Downloads/database");
+    // Only the first launch after the update carries them over: the ones after
+    // it are what is measured, so that is done here, and forgotten.
+    database.getAllDownloadedItems();
+    jest.requireActual("@/providers/Downloads/store/store").resetStoreCache();
+    mockDatabase = database;
   });
 };
 
@@ -90,20 +94,12 @@ const DownloadCount = () => {
   return <Text>{`${downloadedItems.length} downloads`}</Text>;
 };
 
-const Wrapper = ({ children }: { children: ReactNode }) => {
-  const [store] = useState(() => createStore());
-  const queryClient = usePerfQueryClient();
-  return (
-    <JotaiProvider store={store}>
-      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
-    </JotaiProvider>
-  );
-};
-
 describe("DownloadProvider Performance", () => {
   // The provider read and parsed the whole download index inside its first
   // render, on every launch, whether or not a download was ever shown.
   test("the app launches with a large download index", async () => {
+    const { Wrapper } = createPerfWrapper();
+
     await measureRenders(
       <DownloadProvider>
         <DownloadCount />
