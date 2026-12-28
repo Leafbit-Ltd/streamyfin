@@ -21,6 +21,7 @@ import { OverviewText } from "@/components/OverviewText";
 import { ParallaxScrollView } from "@/components/ParallaxPage";
 import { PlayButton } from "@/components/PlayButton";
 import { PlayedStatus } from "@/components/PlayedStatus";
+import { AddToPlaylistButton } from "@/components/playlists/AddToPlaylistButton";
 import { SimilarItems } from "@/components/SimilarItems";
 import { CurrentSeries } from "@/components/series/CurrentSeries";
 import { SeasonEpisodesCarousel } from "@/components/series/SeasonEpisodesCarousel";
@@ -39,6 +40,7 @@ import * as ScreenOrientation from "@/packages/expo-screen-orientation";
 import { useDownload } from "@/providers/DownloadProvider";
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
 import { useOfflineMode } from "@/providers/OfflineModeProvider";
+import { canAddToVideoPlaylist } from "@/utils/atoms/addToPlaylist";
 import { useSettings } from "@/utils/atoms/settings";
 import { getItemImageUrl } from "@/utils/jellyfin/image/getItemImageUrl";
 import {
@@ -205,6 +207,9 @@ const ItemContentMobile: React.FC<ItemContentProps> = ({
                     pointerEvents={isVersionPending ? "none" : "auto"}
                   />
                   <AddToFavorites item={item} />
+                  {!isOffline && canAddToVideoPlaylist(item) && (
+                    <AddToPlaylistButton item={item} />
+                  )}
                   {settings.streamyStatsServerUrl &&
                     !settings.hideWatchlistsTab && (
                       <AddToWatchlist item={item} />

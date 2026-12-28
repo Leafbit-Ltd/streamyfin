@@ -16,7 +16,10 @@ import { ActivityIndicator, Keyboard } from "react-native";
 import { Button } from "@/components/Button";
 import { BottomSheetModal } from "@/components/common/BottomSheetModal";
 import { Text } from "@/components/common/Text";
-import { useCreatePlaylist } from "@/hooks/usePlaylistMutations";
+import {
+  type PlaylistMediaType,
+  useCreatePlaylist,
+} from "@/hooks/usePlaylistMutations";
 import { useSafeAreaInsets } from "@/hooks/useSafeAreaInsets";
 import { useSheetOpenState } from "@/hooks/useSheetOpenState";
 
@@ -25,6 +28,7 @@ interface Props {
   setOpen: (open: boolean) => void;
   onPlaylistCreated?: (playlistId: string) => void;
   initialTrackId?: string;
+  mediaType?: PlaylistMediaType;
 }
 
 export const CreatePlaylistModal: React.FC<Props> = ({
@@ -32,6 +36,7 @@ export const CreatePlaylistModal: React.FC<Props> = ({
   setOpen,
   onPlaylistCreated,
   initialTrackId,
+  mediaType,
 }) => {
   const bottomSheetModalRef = useRef<BottomSheetModal>(null);
   const insets = useSafeAreaInsets();
@@ -73,13 +78,21 @@ export const CreatePlaylistModal: React.FC<Props> = ({
     const result = await createPlaylist.mutateAsync({
       name: name.trim(),
       trackIds: initialTrackId ? [initialTrackId] : undefined,
+      mediaType,
     });
 
     if (result) {
       onPlaylistCreated?.(result);
     }
     setOpen(false);
-  }, [name, createPlaylist, initialTrackId, onPlaylistCreated, setOpen]);
+  }, [
+    name,
+    createPlaylist,
+    initialTrackId,
+    mediaType,
+    onPlaylistCreated,
+    setOpen,
+  ]);
 
   const isValid = name.trim().length > 0;
 

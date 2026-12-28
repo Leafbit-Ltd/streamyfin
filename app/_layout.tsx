@@ -28,6 +28,7 @@ import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { GlobalModal } from "@/components/GlobalModal";
 import { OfflineProgressSync } from "@/components/OfflineProgressSync";
 import { PendingAccountSaveModal } from "@/components/PendingAccountSaveModal";
+import { AddToPlaylistSheets } from "@/components/playlists/AddToPlaylistSheets";
 import { ServerMessageNotice } from "@/components/ServerMessageNotice";
 import { SeerrAutoLogin } from "@/components/seerr/SeerrAutoLogin";
 import { SyncPlayPlaybackBridge } from "@/components/syncplay/SyncPlayPlaybackBridge";
@@ -537,6 +538,9 @@ function Layout() {
                                           closeButton
                                         />
                                         {!Platform.isTV && <GlobalModal />}
+                                        {!Platform.isTV && (
+                                          <AddToPlaylistSheets />
+                                        )}
                                         {!Platform.isTV && (
                                           <PendingAccountSaveModal />
                                         )}
